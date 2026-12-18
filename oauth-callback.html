@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ArcGIS OAuth Callback</title>
+  <script>
+    function loadHandler() {
+      if (window.opener) {
+        if (window.location.hash) {
+          let esriId;
+
+          try {
+            esriId = window.opener.require("esri/kernel").id;
+          } catch (error) {
+            // AMD loader may not be available.
+          }
+
+          if (esriId) {
+            esriId.setOAuthResponseHash(window.location.hash);
+          } else {
+            window.opener.dispatchEvent(
+              new CustomEvent("arcgis:auth:hash", {
+                detail: window.location.hash
+              })
+            );
+          }
+        } else if (window.location.search) {
+          window.opener.dispatchEvent(
+            new CustomEvent("arcgis:auth:location:search", {
+              detail: window.location.search
+            })
+          );
+        }
+      }
+
+      window.close();
+    }
+  </script>
+</head>
+<body onload="loadHandler()">
+</body>
+</html>
