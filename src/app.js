@@ -2,7 +2,7 @@ import { assignLocations } from "./location.js";
 import { readImportSession, updateImportSessionRecord, updateImportSessionRecords, validateImportSessionRecordUpdates } from "./import-session.js";
 import { additionalEditableFields, buildServiceUpdate, editorValuesFromRecord, extractFacilityAddress, inferFieldBindings, normalizedRecordPatch, serviceEditGate } from "./asset-editing.js";
 import { cleanSelectedIds, facilityFilterOptions, filterResourceRecords, planBulkFacilityAssignment, summarizeServiceUpdateResults } from "./inventory-operations.js";
-import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential, checkCredentialPersistenceSupport } from "./auth.js?v=20261218-3";
+import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential, checkCredentialPersistenceSupport } from "./auth.js?v=20261218-4";
 import { initializeMap, addServiceLayers, displayImported, displayDemo, clearDemo, setMockedVisible, focusRecord, startPointSelection, cancelPointSelection, setPlacementPreview, clearPlacementPreview, restoreListView, captureResourceReportMap, serviceResourceSymbol, serviceFacilitySymbolUrl } from "./map.js?v=20261106-17";
 import { queryAllFeatures, resourceFromFeature, facilityFromFeature } from "./service-data.js";
 import { FACILITY_FIELDS, additionalFacilityFields, buildFacilityFeature, deleteWarningModel, facilityEditGate, facilityValuesFromRecord, geometryCompatibility, inferFacilityBindings, selectConfidentAddressMatch } from "./facility-editing.js";
@@ -20,7 +20,7 @@ import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261214-2";
 import { runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261218-1";
-import { authenticateTeamsOAuth } from "./teams-oauth.js?v=20261218-1";
+import { authenticateTeamsOAuth } from "./teams-oauth.js?v=20261218-2";
 
 const state = {
   config: null,
@@ -1028,6 +1028,23 @@ setTeamsMode(teamsConnected);
       }
     });
     elements.signInButton.before(storageTestButton);
+    const diagnosticLabel = document.createElement("label");
+    const diagnosticToggle = document.createElement("input");
+    diagnosticToggle.type = "checkbox";
+    diagnosticLabel.append(diagnosticToggle, " Inspect Teams OAuth handoff");
+    const diagnosticStatus = document.createElement("div");
+    diagnosticStatus.setAttribute("role", "status");
+    const diagnosticLabels = {
+      attemptRecordFieldsExpected: "Attempt record contains only state, challenge, and timestamp",
+      attemptRecordExcludesVerifier: "Attempt record excludes the PKCE verifier",
+      popupFieldsExpected: "Popup response contains only code, state, type, and version",
+      popupExcludesTokens: "Popup response excludes observed tokens",
+      exchangeUrlExcludesCredentials: "Token exchange URL excludes observed credentials",
+      tokenResponseObserved: "Token response observed",
+      attemptRecordExcludesTokens: "Attempt record excludes observed tokens",
+      attemptRecordRemoved: "Attempt record removed"
+    };
+    elements.signInButton.before(diagnosticLabel, diagnosticStatus);
     const testButton = document.createElement("button");
     testButton.id = "teamsAuthTestButton";
 testButton.type = "button";
@@ -1042,7 +1059,15 @@ testButton.addEventListener("click", async () => {
   testButton.disabled = true;
 
   try {
-    await window.__testTeamsAuth();
+    const observations = {};
+    diagnosticStatus.textContent = "";
+    const onDiagnostic = diagnosticToggle.checked ? (name, value) => {
+      observations[name] = value;
+      diagnosticStatus.textContent = `${Object.entries(diagnosticLabels).map(([key, label]) =>
+        `${label}: ${key in observations ? (observations[key] ? "YES" : "NO") : "NOT OBSERVED"}`
+      ).join(" | ")}. The callback URL contains an authorization code before it is cleared. SDK, Teams, server logs, and other network requests are not inspected.`;
+    } : undefined;
+    await window.__testTeamsAuth({ onDiagnostic });
     
   } catch (error) {
     testButton.textContent = "Test failed";
@@ -1053,7 +1078,7 @@ testButton.addEventListener("click", async () => {
 });
 
 elements.signInButton.before(testButton);
- window.__testTeamsAuth = async () => {
+ window.__testTeamsAuth = async ({ onDiagnostic } = {}) => {
   const button = document.querySelector("#teamsAuthTestButton");
 
   try {
@@ -1066,7 +1091,8 @@ elements.signInButton.before(testButton);
       storage: window.localStorage,
       crypto: window.crypto,
       fetcher: window.fetch.bind(window),
-      origin: window.location.origin
+      origin: window.location.origin,
+      onDiagnostic
     });
 
     const registration = await registerTeamsCredential(result);

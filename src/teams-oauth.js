@@ -52,7 +52,7 @@ export function getTeamsOAuthResult(storage, query) {
   return JSON.stringify({ type: "ARCGIS_OAUTH_CODE", version: 1, state, code: codes[0] });
 }
 
-export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, origin }) {
+export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, origin, onDiagnostic }) {
   if (origin !== new URL(teamsOAuth.redirectUri).origin) throw new Error("Teams OAuth requires the test application origin.");
   const verifier = randomBase64Url(crypto);
   const state = randomBase64Url(crypto);
@@ -61,10 +61,19 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
   const key = `${attemptPrefix}${state}`;
   const startUrl = new URL("../teams-oauth-start.html", import.meta.url);
   startUrl.hash = state;
+  const report = (name, value) => onDiagnostic?.(name, value);
   let timer;
+  let attemptCreated = false;
 
   try {
     storage.setItem(key, JSON.stringify({ state, challenge, createdAt: Date.now() }));
+    attemptCreated = true;
+    if (onDiagnostic) {
+      const record = storage.getItem(key);
+      const fields = record === null ? [] : Object.keys(JSON.parse(record)).sort();
+      report("attemptRecordFieldsExpected", fields.join(",") === "challenge,createdAt,state");
+      report("attemptRecordExcludesVerifier", record !== null && !record.includes(verifier));
+    }
     const timeout = new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error("Teams OAuth timed out.")), attemptLifetime);
     });
@@ -78,6 +87,10 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
       response = JSON.parse(result);
     } catch {
       throw new Error("Invalid Teams OAuth response.");
+    }
+    if (onDiagnostic) {
+      const fields = response && typeof response === "object" ? Object.keys(response).sort() : [];
+      report("popupFieldsExpected", fields.join(",") === "code,state,type,version");
     }
     if (
       response?.type !== "ARCGIS_OAUTH_CODE" || response.version !== 1 ||
@@ -98,7 +111,8 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
     const exchangeTimer = setTimeout(() => controller.abort(), 30000);
     let tokenResponse;
     try {
-      tokenResponse = await fetcher(`${teamsOAuth.portalUrl}/sharing/rest/oauth2/token`, {
+      const exchangeUrl = `${teamsOAuth.portalUrl}/sharing/rest/oauth2/token`;
+      tokenResponse = await fetcher(exchangeUrl, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body,
@@ -108,6 +122,19 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
       });
       if (!tokenResponse.ok) throw new Error("ArcGIS token exchange failed.");
       const payload = await tokenResponse.json();
+      if (onDiagnostic) {
+        const record = storage.getItem(key);
+        const secrets = [response.code, verifier, payload?.access_token, payload?.refresh_token]
+          .filter((value) => typeof value === "string" && value.length > 0);
+        report("exchangeUrlExcludesCredentials", secrets.every((value) => !exchangeUrl.includes(value) && !exchangeUrl.includes(encodeURIComponent(value))));
+        const tokens = [payload?.access_token, payload?.refresh_token]
+          .filter((value) => typeof value === "string" && value.length > 0);
+        report("tokenResponseObserved", tokens.length > 0);
+        if (tokens.length) {
+          report("popupExcludesTokens", tokens.every((value) => !result.includes(value) && !result.includes(JSON.stringify(value).slice(1, -1))));
+          report("attemptRecordExcludesTokens", record !== null && tokens.every((value) => !record.includes(value)));
+        }
+      }
       const lifetime = Number(payload?.expires_in);
       if (payload?.error || typeof payload?.access_token !== "string" || !payload.access_token || !Number.isFinite(lifetime) || lifetime <= 30) {
         throw new Error("ArcGIS token response is invalid or expired.");
@@ -128,5 +155,6 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
   } finally {
     clearTimeout(timer);
     storage.removeItem(key);
+    if (onDiagnostic && attemptCreated) report("attemptRecordRemoved", storage.getItem(key) === null);
   }
 }
