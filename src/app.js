@@ -19,6 +19,7 @@ import { buildInventoryReportPdf, loadPdfImage } from "./report-pdf.js?v=2026110
 import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-pdf.js?v=20261106-2";
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261214-2";
+import { runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261218-1";
 
 const state = {
   config: null,
@@ -1007,6 +1008,25 @@ async function main() {
 const teamsConnected = await initializeTeams();
 setTeamsMode(teamsConnected);
   if (teamsConnected) {
+    const storageTestButton = document.createElement("button");
+    storageTestButton.type = "button";
+    storageTestButton.className = "btn";
+    storageTestButton.textContent = "Test Teams Storage";
+    storageTestButton.addEventListener("click", async () => {
+      storageTestButton.disabled = true;
+      storageTestButton.textContent = "Testing Teams Storage...";
+      try {
+        await runTeamsStorageDiagnostic(window.microsoftTeams, window.localStorage, window.crypto);
+        storageTestButton.textContent = "Teams Storage Test Passed";
+        toast("Teams popup read the test record and returned the expected confirmation.");
+      } catch {
+        storageTestButton.textContent = "Teams Storage Test Failed";
+        toast("Teams storage diagnostic failed or was cancelled.", "error");
+      } finally {
+        storageTestButton.disabled = false;
+      }
+    });
+    elements.signInButton.before(storageTestButton);
     const testButton = document.createElement("button");
     testButton.id = "teamsAuthTestButton";
 testButton.type = "button";

@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { completeTeamsStorageDiagnostic, runTeamsStorageDiagnostic } from "../src/teams-storage-diagnostic.js";
+
+function createStorage() {
+  const records = new Map();
+  return {
+    records,
+    setItem(key, value) { records.set(key, value); },
+    getItem(key) { return records.get(key) ?? null; },
+    removeItem(key) { records.delete(key); }
+  };
+}
+
+test("Teams popup reads the temporary record and confirms the same attempt", async () => {
+  const storage = createStorage();
+  let observed = false;
+  const teams = {
+    authentication: {
+      async authenticate({ url }) {
+        const [record] = storage.records.values();
+        const data = JSON.parse(record);
+        assert.deepEqual(Object.keys(data).sort(), ["attemptId", "timestamp"]);
+        assert.equal(new URL(url).hash, `#${data.attemptId}`);
+        observed = true;
+        let result;
+        await completeTeamsStorageDiagnostic({
+          authentication: { notifySuccess(value) { result = value; } }
+        }, storage, new URL(url).hash);
+        return result;
+      }
+    }
+  };
+
+  await runTeamsStorageDiagnostic(teams, storage, webcrypto);
+  assert.equal(observed, true);
+  assert.equal(storage.records.size, 0);
+});
+
+test("parent removes the record when the popup fails or returns a different confirmation", async () => {
+  for (const authenticate of [
+    async () => { throw new Error("cancelled"); },
+    async () => "unexpected"
+  ]) {
+    const storage = createStorage();
+    await assert.rejects(runTeamsStorageDiagnostic({ authentication: { authenticate } }, storage, webcrypto));
+    assert.equal(storage.records.size, 0);
+  }
+});
+
+test("popup rejects missing and expired records without confirming", async () => {
+  const storage = createStorage();
+  const attemptId = "a".repeat(32);
+  const key = `asset-management-teams-storage-test-${attemptId}`;
+  let confirmed = false;
+  const teams = { authentication: { notifySuccess() { confirmed = true; } } };
+
+  await assert.rejects(completeTeamsStorageDiagnostic(teams, storage, `#${attemptId}`));
+  storage.setItem(key, JSON.stringify({ attemptId, timestamp: Date.now() - 300001 }));
+  await assert.rejects(completeTeamsStorageDiagnostic(teams, storage, `#${attemptId}`));
+  assert.equal(confirmed, false);
+});

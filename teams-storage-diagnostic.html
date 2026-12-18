@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teams Storage Diagnostic</title>
+  <script src="https://res.cdn.office.net/teams-js/2.2.0/js/MicrosoftTeams.min.js"></script>
+</head>
+<body>
+  <h2>Teams Storage Diagnostic</h2>
+  <p id="status" role="status">Checking the temporary test record...</p>
+  <script type="module">
+    import { completeTeamsStorageDiagnostic } from "./src/teams-storage-diagnostic.js?v=20261218-1";
+
+    const status = document.getElementById("status");
+    try {
+      await microsoftTeams.app.initialize();
+      await completeTeamsStorageDiagnostic(microsoftTeams, window.localStorage, window.location.hash);
+    } catch {
+      status.textContent = "The test record could not be read or confirmed.";
+      try {
+        await microsoftTeams.authentication.notifyFailure("TEAMS_STORAGE_TEST_FAILED");
+      } catch {
+        status.textContent = "The diagnostic failed and could not notify Teams.";
+      }
+    }
+  </script>
+</body>
+</html>
