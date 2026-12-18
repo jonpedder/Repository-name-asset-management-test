@@ -2,7 +2,7 @@ import { assignLocations } from "./location.js";
 import { readImportSession, updateImportSessionRecord, updateImportSessionRecords, validateImportSessionRecordUpdates } from "./import-session.js";
 import { additionalEditableFields, buildServiceUpdate, editorValuesFromRecord, extractFacilityAddress, inferFieldBindings, normalizedRecordPatch, serviceEditGate } from "./asset-editing.js";
 import { cleanSelectedIds, facilityFilterOptions, filterResourceRecords, planBulkFacilityAssignment, summarizeServiceUpdateResults } from "./inventory-operations.js";
-import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential } from "./auth.js?v=20261217-1";
+import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential } from "./auth.js?v=20261217-2";
 import { initializeMap, addServiceLayers, displayImported, displayDemo, clearDemo, setMockedVisible, focusRecord, startPointSelection, cancelPointSelection, setPlacementPreview, clearPlacementPreview, restoreListView, captureResourceReportMap, serviceResourceSymbol, serviceFacilitySymbolUrl } from "./map.js?v=20261106-17";
 import { queryAllFeatures, resourceFromFeature, facilityFromFeature } from "./service-data.js";
 import { FACILITY_FIELDS, additionalFacilityFields, buildFacilityFeature, deleteWarningModel, facilityEditGate, facilityValuesFromRecord, geometryCompatibility, inferFacilityBindings, selectConfidentAddressMatch } from "./facility-editing.js";
@@ -1090,6 +1090,29 @@ await loadOperationalData();
     elements.sourceFilter.value = state.config.operatorDefaults?.defaultSourceFilter || "";
     elements.mockedToggle.checked = state.config.operatorDefaults?.showMockedPoints !== false;
     const auth = await initializeAuth(state.config);
+    // TEMPORARY DIAGNOSTIC: Verify ArcGIS credential persistence APIs.
+const persistenceSupport = checkCredentialPersistenceSupport();
+
+const persistenceStatus = document.createElement("div");
+persistenceStatus.id = "arcgisPersistenceSupport";
+persistenceStatus.textContent =
+  `ArcGIS persistence APIs: Serialize ${persistenceSupport.canSerialize ? "YES" : "NO"} | Restore ${persistenceSupport.canRestore ? "YES" : "NO"}`;
+
+Object.assign(persistenceStatus.style, {
+  position: "fixed",
+  bottom: "52px",
+  right: "12px",
+  padding: "10px",
+  background: "#123047",
+  color: "#ffffff",
+  border: "2px solid #00c853",
+  borderRadius: "6px",
+  zIndex: "99999",
+  fontSize: "13px"
+});
+
+document.body.appendChild(persistenceStatus);
+
     // ArcGIS IdentityManager is now initialized.
 const teamsAuthButton = document.getElementById("teamsAuthTestButton");
 if (teamsAuthButton) {
