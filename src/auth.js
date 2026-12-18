@@ -4,6 +4,18 @@ let oauthRedirectUrl = "";
 let redirectMode = false;
 let activePortalUrl = "";
 let teamsMode = false;
+// TEMPORARY DIAGNOSTIC: IdentityManager persistence capability.
+// This diagnostic does not serialize or store credentials.
+export function checkCredentialPersistenceSupport() {
+  return {
+    canSerialize:
+      typeof identityManager?.toJSON === "function",
+    canRestore:
+      typeof identityManager?.initialize === "function",
+    teamsMode
+  };
+}
+
 
 export function setTeamsMode(enabled) {
   teamsMode = enabled === true;
