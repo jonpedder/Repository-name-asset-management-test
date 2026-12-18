@@ -35,6 +35,8 @@ Opening `index.html` directly with `file://` is unsupported because modules and 
 
 Runtime public configuration is in `config/app.json`. The OAuth client ID is a public identifier, not a secret. Asset Management uses a full-page authorization-code redirect to the registered canonical URL `https://jonpedder.github.io/asset-management/`. This avoids popup/opener failures during Entra or ArcGIS sign-in. The dedicated callback remains registered for future popup use, but the current flow does not depend on it. The existing Resource & Asset Management application is not modified.
 
+The test repository's Teams OAuth experiment uses a separate test client and callback configured in `src/teams-oauth.js`. The tab retains the PKCE verifier in memory, and the popup returns an authorization code rather than a token. Only the OAuth state, challenge, and timestamp are temporarily stored; the access token stays in memory and refresh tokens are not persisted. GitHub Pages paths share an origin, so this does not isolate test from other scripts on `jonpedder.github.io` or prove the identity of the initiating Teams app. Reload persistence is not implemented.
+
 The fallback center is configured to an approximate San Mateo County map center. It is used only to create clearly labeled deterministic mock points when no resource or facility geometry can be matched; it is not an operational asset location.
 
 ## Privacy and data safety

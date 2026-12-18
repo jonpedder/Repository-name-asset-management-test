@@ -1,3 +1,5 @@
+import { teamsOAuth } from "./teams-oauth.js?v=20261218-1";
+
 let identityManager;
 let oauthInfo;
 let oauthRedirectUrl = "";
@@ -101,17 +103,9 @@ export async function probeAnonymousAccess(layerUrl) {
     return { accessible: false, reason: error.message || "Anonymous request failed" };
   }
 }
-export async function registerTeamsCredential(authenticationResult) {
+export async function registerTeamsCredential(response) {
   if (!identityManager || !oauthInfo || !activePortalUrl) {
     throw new Error("ArcGIS authentication has not been initialized.");
-  }
-
-  let response;
-
-  try {
-    response = JSON.parse(authenticationResult);
-  } catch {
-    throw new Error("Invalid Teams authentication response.");
   }
 
   if (
@@ -126,7 +120,8 @@ export async function registerTeamsCredential(authenticationResult) {
 
   if (
     response.portalUrl !== expectedPortal ||
-    response.clientId !== oauthInfo.appId
+    response.clientId !== teamsOAuth.clientId ||
+    expectedPortal !== teamsOAuth.portalUrl
   ) {
     throw new Error("ArcGIS OAuth configuration mismatch.");
   }

@@ -2,7 +2,7 @@ import { assignLocations } from "./location.js";
 import { readImportSession, updateImportSessionRecord, updateImportSessionRecords, validateImportSessionRecordUpdates } from "./import-session.js";
 import { additionalEditableFields, buildServiceUpdate, editorValuesFromRecord, extractFacilityAddress, inferFieldBindings, normalizedRecordPatch, serviceEditGate } from "./asset-editing.js";
 import { cleanSelectedIds, facilityFilterOptions, filterResourceRecords, planBulkFacilityAssignment, summarizeServiceUpdateResults } from "./inventory-operations.js";
-import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential, checkCredentialPersistenceSupport } from "./auth.js?v=20261218-2";
+import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential, checkCredentialPersistenceSupport } from "./auth.js?v=20261218-3";
 import { initializeMap, addServiceLayers, displayImported, displayDemo, clearDemo, setMockedVisible, focusRecord, startPointSelection, cancelPointSelection, setPlacementPreview, clearPlacementPreview, restoreListView, captureResourceReportMap, serviceResourceSymbol, serviceFacilitySymbolUrl } from "./map.js?v=20261106-17";
 import { queryAllFeatures, resourceFromFeature, facilityFromFeature } from "./service-data.js";
 import { FACILITY_FIELDS, additionalFacilityFields, buildFacilityFeature, deleteWarningModel, facilityEditGate, facilityValuesFromRecord, geometryCompatibility, inferFacilityBindings, selectConfidentAddressMatch } from "./facility-editing.js";
@@ -20,6 +20,7 @@ import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261214-2";
 import { runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261218-1";
+import { authenticateTeamsOAuth } from "./teams-oauth.js?v=20261218-1";
 
 const state = {
   config: null,
@@ -1060,15 +1061,13 @@ elements.signInButton.before(testButton);
       button.textContent = "Authenticating with ArcGIS...";
     }
 
-    const result =
-      await window.microsoftTeams.authentication.authenticate({
-        url: "https://jonpedder.github.io/asset-management/teams-oauth-start.html",
-        width: 600,
-        height: 535
-      });
-
-    // Never display or log the authentication response.
-    // It contains a sensitive ArcGIS access token.
+    const result = await authenticateTeamsOAuth({
+      teams: window.microsoftTeams,
+      storage: window.localStorage,
+      crypto: window.crypto,
+      fetcher: window.fetch.bind(window),
+      origin: window.location.origin
+    });
 
     const registration = await registerTeamsCredential(result);
 
