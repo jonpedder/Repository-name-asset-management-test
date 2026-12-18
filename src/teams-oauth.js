@@ -6,6 +6,29 @@ export const teamsOAuth = Object.freeze({
 
 const attemptPrefix = "asset-management-test-teams-oauth-v1-";
 const attemptLifetime = 5 * 60 * 1000;
+const previousTeamsAuthKey = "asset-management-test-previous-teams-auth-v1";
+
+export function createTeamsSessionRecovery({ storage, checkCredential, authenticate }) {
+  let pending = false;
+  const hasPrevious = () => storage.getItem(previousTeamsAuthKey) === "1";
+  return {
+    hasPrevious,
+    remember: () => storage.setItem(previousTeamsAuthKey, "1"),
+    clear: () => storage.removeItem(previousTeamsAuthKey),
+    async retry() {
+      if (pending) throw new Error("Teams session recovery is already in progress.");
+      if (!hasPrevious()) throw new Error("No previous Teams session is available to retry.");
+      pending = true;
+      try {
+        if (await checkCredential()) return "existing";
+        if (!await authenticate()) throw new Error("Teams session recovery did not complete.");
+        return "reauthenticated";
+      } finally {
+        pending = false;
+      }
+    }
+  };
+}
 
 function randomBase64Url(crypto) {
   const bytes = crypto.getRandomValues(new Uint8Array(32));

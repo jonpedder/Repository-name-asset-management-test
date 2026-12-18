@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { authenticateTeamsOAuth, getTeamsAuthorizeUrl, getTeamsOAuthResult, teamsOAuth } from "../src/teams-oauth.js";
-import { initializeAuth, registerTeamsCredential } from "../src/auth.js";
+import { authenticateTeamsOAuth, createTeamsSessionRecovery, getTeamsAuthorizeUrl, getTeamsOAuthResult, teamsOAuth } from "../src/teams-oauth.js";
+import { checkExistingTeamsCredential, initializeAuth, registerTeamsCredential, setTeamsMode } from "../src/auth.js";
 
 function createStorage() {
   const records = new Map();
@@ -160,14 +160,105 @@ test("diagnostic reports unexpected popup fields and cleanup on failure", async 
   assert.doesNotMatch(JSON.stringify(observations), /test-access-token/);
 });
 
+test("previous-session flag enables an explicit retry and is cleared on sign-out", async () => {
+  const storage = createStorage();
+  let authenticateCalls = 0;
+  const options = {
+    storage,
+    checkCredential: async () => true,
+    authenticate: async () => { authenticateCalls++; return true; }
+  };
+  const firstPage = createTeamsSessionRecovery(options);
+  assert.equal(firstPage.hasPrevious(), false);
+  await assert.rejects(firstPage.retry(), /No previous/);
+  firstPage.remember();
+  assert.deepEqual([...storage.records.values()], ["1"]);
+
+  const reloadedPage = createTeamsSessionRecovery(options);
+  assert.equal(reloadedPage.hasPrevious(), true);
+  assert.equal(await reloadedPage.retry(), "existing");
+  assert.equal(authenticateCalls, 0);
+  reloadedPage.clear();
+  assert.equal(reloadedPage.hasPrevious(), false);
+  assert.equal(storage.records.size, 0);
+});
+
+test("recovery uses one explicit PKCE attempt at a time and permits retry after failure", async () => {
+  const storage = createStorage();
+  let calls = 0;
+  let finish;
+  const recovery = createTeamsSessionRecovery({
+    storage,
+    checkCredential: async () => false,
+    authenticate: () => { calls++; return new Promise((resolve) => { finish = resolve; }); }
+  });
+  recovery.remember();
+  const first = recovery.retry();
+  await assert.rejects(recovery.retry(), /already in progress/);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  finish(false);
+  await assert.rejects(first, /did not complete/);
+  assert.equal(recovery.hasPrevious(), true);
+  const second = recovery.retry();
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  finish(true);
+  assert.equal(await second, "reauthenticated");
+});
+
+test("recovery surfaces storage and credential-check errors without opening a popup", async () => {
+  let calls = 0;
+  const recovery = createTeamsSessionRecovery({
+    storage: {
+      getItem() { throw new Error("Storage blocked"); },
+      setItem() { throw new Error("Storage blocked"); },
+      removeItem() { throw new Error("Storage blocked"); }
+    },
+    checkCredential: async () => true,
+    authenticate: async () => { calls++; return true; }
+  });
+  assert.throws(() => recovery.remember(), /Storage blocked/);
+  assert.throws(() => recovery.clear(), /Storage blocked/);
+  await assert.rejects(recovery.retry(), /Storage blocked/);
+
+  const storage = createStorage();
+  const unavailable = createTeamsSessionRecovery({
+    storage,
+    checkCredential: async () => { throw new Error("Verification unavailable"); },
+    authenticate: async () => { calls++; return true; }
+  });
+  unavailable.remember();
+  await assert.rejects(unavailable.retry(), /Verification unavailable/);
+  assert.equal(calls, 0);
+});
+
 test("IdentityManager registers only the expected test portal and client credential", async () => {
   const previousWindow = globalThis.window;
   const previousArcgis = globalThis.$arcgis;
   let registered;
+  let rejectCredential = false;
+  let sdkStatusCalls = 0;
+  const fetcher = async (url, options) => {
+    assert.equal(url, `${teamsOAuth.portalUrl}/sharing/rest/community/self`);
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers.Authorization, "Bearer test-access-token");
+    assert.equal(options.redirect, "error");
+    return {
+      ok: true,
+      json: async () => rejectCredential ? { error: { code: 498 } } : { username: "test-user" }
+    };
+  };
   const manager = {
     registerOAuthInfos() {},
-    async checkSignInStatus() { throw new Error("Not signed in."); },
-    registerToken(value) { registered = value; },
+    async checkSignInStatus() {
+      sdkStatusCalls++;
+      if (!registered || rejectCredential) throw new Error("Not signed in.");
+      return registered;
+    },
+    registerToken(value) {
+      registered = { ...value, destroy() { registered = undefined; } };
+    },
     findCredential() { return registered; }
   };
   class OAuthInfo {
@@ -176,7 +267,10 @@ test("IdentityManager registers only the expected test portal and client credent
   globalThis.window = { self: {}, top: {} };
   globalThis.$arcgis = { import: async () => [OAuthInfo, manager] };
   try {
+    setTeamsMode(true);
     await initializeAuth({ portalUrl: teamsOAuth.portalUrl, oauth: { enabled: true, clientId: "browser-client" } });
+    assert.equal(sdkStatusCalls, 0);
+    assert.equal(await checkExistingTeamsCredential(fetcher), false);
     const response = {
       type: "ARCGIS_OAUTH_CREDENTIAL",
       version: 1,
@@ -187,10 +281,21 @@ test("IdentityManager registers only the expected test portal and client credent
     };
     await assert.rejects(registerTeamsCredential({ ...response, clientId: "wrong-client" }));
     await assert.rejects(registerTeamsCredential({ ...response, expiresAt: Date.now() }));
-    assert.deepEqual(await registerTeamsCredential(response), { registered: true, expiresAt: response.expiresAt });
+    assert.deepEqual(await registerTeamsCredential(response, fetcher), { registered: true, expiresAt: response.expiresAt });
     assert.equal(registered.server, `${teamsOAuth.portalUrl}/sharing/rest`);
     assert.equal(registered.token, response.accessToken);
+    assert.equal(await checkExistingTeamsCredential(fetcher), true);
+    await assert.rejects(checkExistingTeamsCredential(async () => { throw new Error("Network failure."); }), /Network failure/);
+    await assert.rejects(checkExistingTeamsCredential(async () => ({ ok: true, json: async () => ({}) })), /response was invalid/);
+    registered.expires = Date.now();
+    assert.equal(await checkExistingTeamsCredential(fetcher), false);
+    registered.expires = response.expiresAt;
+    rejectCredential = true;
+    assert.equal(await checkExistingTeamsCredential(fetcher), false);
+    await assert.rejects(registerTeamsCredential(response, fetcher), /could not be verified/);
+    assert.equal(registered, undefined);
   } finally {
+    setTeamsMode(false);
     globalThis.window = previousWindow;
     globalThis.$arcgis = previousArcgis;
   }
