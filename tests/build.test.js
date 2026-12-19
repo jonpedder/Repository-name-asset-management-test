@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { findServiceLayer } from "../src/map.js";
 
 test("browser entry modules are syntactically valid", () => {
   for (const relative of ["../src/app.js", "../src/settings.js", "../src/map.js"]) execFileSync(process.execPath, ["--check", fileURLToPath(new URL(relative, import.meta.url))]);
@@ -82,4 +83,18 @@ test("service symbology is authoritative and only locally overridden by explicit
   assert.match(map, /export function serviceResourceSymbol/);
   assert.match(app, /serviceResourceSymbol\(record\) \|\| resourceSymbolFor/);
   assert.match(app, /serviceFacilitySymbolUrl\(\) \|\| FACILITY_SYMBOL_URL/);
+});
+
+test("inventory layers are selected by service identity, not shared layer IDs or titles", () => {
+  const config = { serviceUrl: "https://example.test/inventory/FeatureServer/", featureServiceItemId: "inventory-item" };
+  const neris = { type: "feature", title: "Resources", layerId: 0, url: "https://example.test/neris/FeatureServer/0", portalItem: { id: "neris-item" } };
+  const resources = { type: "feature", layerId: 0, portalItem: { id: "inventory-item" } };
+  const facilities = { type: "feature", url: "https://example.test/inventory/FeatureServer/1/" };
+  const layers = [neris, resources, facilities];
+
+  assert.equal(findServiceLayer(layers, config, 0), resources);
+  assert.equal(findServiceLayer(layers, config, 1), facilities);
+  assert.equal(findServiceLayer([neris], config, 0), undefined);
+  assert.equal(findServiceLayer([{ ...neris, portalItem: { id: "inventory-item" } }], config, 0), undefined);
+  assert.equal(findServiceLayer([{ type: "feature", layerId: null, portalItem: { id: "inventory-item" } }], config, 0), undefined);
 });
