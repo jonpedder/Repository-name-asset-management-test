@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { findServiceLayer } from "../src/map.js";
+import { teamsOAuth } from "../src/teams-oauth.js";
 
 test("browser entry modules are syntactically valid", () => {
   for (const relative of ["../src/app.js", "../src/settings.js", "../src/map.js"]) execFileSync(process.execPath, ["--check", fileURLToPath(new URL(relative, import.meta.url))]);
@@ -68,9 +69,19 @@ test("build allowlist publishes settings and runtime modules without CSV", async
   assert.match(build, /facility-management\.svg/);
   assert.match(build, /"src\/table-sort\.js"/);
   assert.match(build, /"src\/panel-resize\.js"/);
+  assert.match(build, /"src\/teams-oauth\.js"/);
+  assert.doesNotMatch(build, /teams-storage-diagnostic/);
   assert.match(build, /assets\/resource-icons\/tower-broadcast\.svg/);
   assert.match(build, /FONT-AWESOME-LICENSE\.txt/);
   assert.doesNotMatch(build, /\.csv["']/i);
+});
+
+test("Teams OAuth uses the separate test application's existing registration", async () => {
+  const config = JSON.parse(await readFile(new URL("../config/app.json", import.meta.url), "utf8"));
+  assert.equal(teamsOAuth.portalUrl, config.portalUrl.replace(/\/$/, ""));
+  assert.notEqual(teamsOAuth.clientId, config.oauth.clientId);
+  assert.equal(teamsOAuth.clientId, "G0v7gtANMj18q3sy");
+  assert.equal(teamsOAuth.redirectUri, "https://jonpedder.github.io/Repository-name-asset-management-test/teams-oauth-callback.html");
 });
 
 test("service symbology is authoritative and only locally overridden by explicit icon choices", async () => {

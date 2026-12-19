@@ -1,4 +1,4 @@
-import { teamsOAuth } from "./teams-oauth.js?v=20261219-4";
+import { teamsOAuth } from "./teams-oauth.js?v=20261219-5";
 
 let identityManager;
 let oauthInfo;
@@ -6,18 +6,6 @@ let oauthRedirectUrl = "";
 let redirectMode = false;
 let activePortalUrl = "";
 let teamsMode = false;
-// TEMPORARY DIAGNOSTIC: IdentityManager persistence capability.
-// This diagnostic does not serialize or store credentials.
-export function checkCredentialPersistenceSupport() {
-  return {
-    canSerialize:
-      typeof identityManager?.toJSON === "function",
-    canRestore:
-      typeof identityManager?.initialize === "function",
-    teamsMode
-  };
-}
-
 
 export function setTeamsMode(enabled) {
   teamsMode = enabled === true;
@@ -124,7 +112,7 @@ async function verifyTeamsCredential(credential, fetcher) {
 
 export async function checkExistingTeamsCredential(fetcher = globalThis.fetch) {
   if (!identityManager || activePortalUrl !== teamsOAuth.portalUrl) {
-    throw new Error("ArcGIS test authentication has not been initialized.");
+    throw new Error("ArcGIS Teams authentication has not been initialized.");
   }
   const portal = `${activePortalUrl}/sharing`;
   const credential = identityManager.findCredential(portal);

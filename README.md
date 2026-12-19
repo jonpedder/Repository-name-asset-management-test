@@ -39,9 +39,7 @@ The test repository's Teams OAuth experiment uses a separate test client and cal
 
 The Teams pages use TeamsJS 2.19.0, the minimum version [Microsoft recommends](https://learn.microsoft.com/en-us/microsoftteams/platform/tabs/how-to/tab-requirements) for Microsoft 365 web hosts migrating to `*.cloud.microsoft`. Teams desktop and web authentication must be revalidated after changing the SDK.
 
-For a temporary, sanitized inspection, select **Inspect Teams OAuth handoff** before **Test Teams Auth**. The report checks only the custom attempt record, popup response fields, and token-exchange URL; it never displays credential values. The callback initially receives the authorization code in its URL before removing it. This diagnostic does not inspect SDK or other network requests, console output, Teams host logs, or server logs, and closing the tab can interrupt cleanup.
-
-**Test Teams Storage** reports a sanitized category for known popup failures. A closed popup or unclassified failure does not identify whether browser storage caused it.
+The integration candidate removes the visible storage and handoff diagnostics while retaining their test fixtures. The callback initially receives the authorization code in its URL before removing it. SDK and other network requests, Teams host logs, and server logs are not inspected by these tests.
 
 The fallback center is configured to an approximate San Mateo County map center. It is used only to create clearly labeled deterministic mock points when no resource or facility geometry can be matched; it is not an operational asset location.
 

@@ -96,7 +96,7 @@ export function consumeTeamsOAuthResult(storage, query) {
 }
 
 export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, origin, onDiagnostic }) {
-  if (origin !== new URL(teamsOAuth.redirectUri).origin) throw new Error("Teams OAuth requires the test application origin.");
+  if (origin !== new URL(teamsOAuth.redirectUri).origin) throw new Error("Teams OAuth requires the configured application origin.");
   const verifier = randomBase64Url(crypto);
   const state = randomBase64Url(crypto);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -104,7 +104,7 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
   const key = `${attemptPrefix}${state}`;
   const startUrl = new URL("../teams-oauth-start.html", import.meta.url);
   const createdAt = Date.now();
-  startUrl.searchParams.set("v", "20261219-4");
+  startUrl.searchParams.set("v", "20261219-5");
   startUrl.hash = `${state}.${challenge}.${createdAt}`;
   const report = (name, value) => onDiagnostic?.(name, value);
   let timer;

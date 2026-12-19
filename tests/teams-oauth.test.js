@@ -296,7 +296,7 @@ test("recovery surfaces storage and credential-check errors without opening a po
   assert.equal(calls, 0);
 });
 
-test("IdentityManager registers only the expected test portal and client credential", async () => {
+test("IdentityManager registers only the expected portal and client credential", async () => {
   const previousWindow = globalThis.window;
   const previousArcgis = globalThis.$arcgis;
   let registered;

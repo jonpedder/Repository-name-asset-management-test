@@ -2,7 +2,7 @@ import { assignLocations } from "./location.js";
 import { readImportSession, updateImportSessionRecord, updateImportSessionRecords, validateImportSessionRecordUpdates } from "./import-session.js";
 import { additionalEditableFields, buildServiceUpdate, editorValuesFromRecord, extractFacilityAddress, inferFieldBindings, normalizedRecordPatch, serviceEditGate } from "./asset-editing.js";
 import { cleanSelectedIds, facilityFilterOptions, filterResourceRecords, planBulkFacilityAssignment, summarizeServiceUpdateResults } from "./inventory-operations.js";
-import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential, checkCredentialPersistenceSupport, checkExistingTeamsCredential } from "./auth.js?v=20261219-1";
+import { getAuthenticatedUser, initializeAuth, probeAnonymousAccess, signIn, signOut, setTeamsMode, registerTeamsCredential, checkExistingTeamsCredential } from "./auth.js?v=20261219-2";
 import { initializeMap, addServiceLayers, displayImported, displayDemo, clearDemo, setMockedVisible, focusRecord, startPointSelection, cancelPointSelection, setPlacementPreview, clearPlacementPreview, restoreListView, captureResourceReportMap, serviceResourceSymbol, serviceFacilitySymbolUrl } from "./map.js?v=20261219-1";
 import { queryAllFeatures, resourceFromFeature, facilityFromFeature } from "./service-data.js";
 import { FACILITY_FIELDS, additionalFacilityFields, buildFacilityFeature, deleteWarningModel, facilityEditGate, facilityValuesFromRecord, geometryCompatibility, inferFacilityBindings, selectConfidentAddressMatch } from "./facility-editing.js";
@@ -19,8 +19,7 @@ import { buildInventoryReportPdf, loadPdfImage } from "./report-pdf.js?v=2026110
 import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-pdf.js?v=20261106-2";
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261214-2";
-import { describeTeamsStorageFailure, runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261219-2";
-import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261219-4";
+import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261219-5";
 
 const state = {
   config: null,
@@ -1018,11 +1017,6 @@ async function initializeTeams() {
 
   try {
     await window.microsoftTeams.app.initialize();
-window.alert(
-  typeof window.microsoftTeams.authentication?.authenticate === "function"
-    ? "Teams authentication API is available"
-    : "Teams authentication API is NOT available"
-);
     console.info("Microsoft Teams SDK initialized successfully.");
     
     return true;
@@ -1040,46 +1034,6 @@ async function main() {
 teamsConnected = await initializeTeams();
 setTeamsMode(teamsConnected);
   if (teamsConnected) {
-    const storageTestButton = document.createElement("button");
-    storageTestButton.type = "button";
-    storageTestButton.className = "btn";
-    storageTestButton.textContent = "Test Teams Storage";
-    const storageTestStatus = document.createElement("div");
-    storageTestStatus.setAttribute("role", "status");
-    storageTestButton.addEventListener("click", async () => {
-      storageTestButton.disabled = true;
-      storageTestButton.textContent = "Testing Teams Storage...";
-      storageTestStatus.textContent = "";
-      try {
-        await runTeamsStorageDiagnostic(window.microsoftTeams, window.localStorage, window.crypto);
-        storageTestButton.textContent = "Teams Storage Test Passed";
-        toast("Teams popup read the test record and returned the expected confirmation.");
-      } catch (error) {
-        storageTestButton.textContent = "Teams Storage Test Failed";
-        storageTestStatus.textContent = describeTeamsStorageFailure(error);
-        toast(storageTestStatus.textContent, "error");
-      } finally {
-        storageTestButton.disabled = false;
-      }
-    });
-    elements.signInButton.before(storageTestButton, storageTestStatus);
-    const diagnosticLabel = document.createElement("label");
-    const diagnosticToggle = document.createElement("input");
-    diagnosticToggle.type = "checkbox";
-    diagnosticLabel.append(diagnosticToggle, " Inspect Teams OAuth handoff");
-    const diagnosticStatus = document.createElement("div");
-    diagnosticStatus.setAttribute("role", "status");
-    const diagnosticLabels = {
-      attemptRecordFieldsExpected: "Attempt record contains only state, challenge, and timestamp",
-      attemptRecordExcludesVerifier: "Attempt record excludes the PKCE verifier",
-      popupFieldsExpected: "Popup response contains only code, state, type, and version",
-      popupExcludesTokens: "Popup response excludes observed tokens",
-      exchangeUrlExcludesCredentials: "Token exchange URL excludes observed credentials",
-      tokenResponseObserved: "Token response observed",
-      attemptRecordExcludesTokens: "Attempt record excludes observed tokens",
-      attemptRecordRemoved: "Attempt record removed"
-    };
-    elements.signInButton.before(diagnosticLabel, diagnosticStatus);
     const testButton = document.createElement("button");
     testButton.id = "teamsAuthTestButton";
 testButton.type = "button";
@@ -1119,15 +1073,7 @@ testButton.addEventListener("click", async () => {
   setTeamsAuthBusy(true);
 
   try {
-    const observations = {};
-    diagnosticStatus.textContent = "";
-    const onDiagnostic = diagnosticToggle.checked ? (name, value) => {
-      observations[name] = value;
-      diagnosticStatus.textContent = `${Object.entries(diagnosticLabels).map(([key, label]) =>
-        `${label}: ${key in observations ? (observations[key] ? "YES" : "NO") : "NOT OBSERVED"}`
-      ).join(" | ")}. The callback URL contains an authorization code before it is cleared. SDK, Teams, server logs, and other network requests are not inspected.`;
-    } : undefined;
-    await window.__testTeamsAuth({ onDiagnostic });
+    await window.__testTeamsAuth();
     
   } catch (error) {
     testButton.textContent = "Test failed";
@@ -1156,7 +1102,7 @@ testButton.addEventListener("click", async () => {
     });
 
 elements.signInButton.before(retryButton, testButton);
- window.__testTeamsAuth = async ({ onDiagnostic } = {}) => {
+ window.__testTeamsAuth = async () => {
   const button = document.querySelector("#teamsAuthTestButton");
 
   if (teamsAuthInProgress) throw new Error("Teams authentication is already in progress.");
@@ -1171,8 +1117,7 @@ elements.signInButton.before(retryButton, testButton);
       storage: window.localStorage,
       crypto: window.crypto,
       fetcher: window.fetch.bind(window),
-      origin: window.location.origin,
-      onDiagnostic
+      origin: window.location.origin
     });
 
     const registration = await registerTeamsCredential(result);
@@ -1225,29 +1170,6 @@ await loadOperationalData();
     elements.sourceFilter.value = state.config.operatorDefaults?.defaultSourceFilter || "";
     elements.mockedToggle.checked = state.config.operatorDefaults?.showMockedPoints !== false;
     const auth = await initializeAuth(state.config);
-    // TEMPORARY DIAGNOSTIC: Verify ArcGIS credential persistence APIs.
-const persistenceSupport = checkCredentialPersistenceSupport();
-
-const persistenceStatus = document.createElement("div");
-persistenceStatus.id = "arcgisPersistenceSupport";
-persistenceStatus.textContent =
-  `ArcGIS persistence APIs: Serialize ${persistenceSupport.canSerialize ? "YES" : "NO"} | Restore ${persistenceSupport.canRestore ? "YES" : "NO"}`;
-
-Object.assign(persistenceStatus.style, {
-  position: "fixed",
-  bottom: "52px",
-  right: "12px",
-  padding: "10px",
-  background: "#123047",
-  color: "#ffffff",
-  border: "2px solid #00c853",
-  borderRadius: "6px",
-  zIndex: "99999",
-  fontSize: "13px"
-});
-
-document.body.appendChild(persistenceStatus);
-
     state.signedIn = auth.signedIn;
     state.oauthConfigured = auth.oauthConfigured;
     state.user = auth.user;
@@ -1289,36 +1211,3 @@ document.body.appendChild(persistenceStatus);
 }
 
 main();
-// TEMPORARY DIAGNOSTIC: Teams sessionStorage persistence.
-// No credentials or sensitive information are stored.
-try {
-  const key = "assetMgmtPersistenceTest";
-  const previous = sessionStorage.getItem(key);
-
-  const message = previous === "test123"
-    ? "Session storage survived reload: YES"
-    : "Session storage survived reload: NOT YET";
-
-  const diagnostic = document.createElement("div");
-  diagnostic.id = "teamsPersistenceDiagnostic";
-  diagnostic.textContent = message;
-
-  Object.assign(diagnostic.style, {
-    position: "fixed",
-    bottom: "12px",
-    right: "12px",
-    padding: "12px",
-    background: "#123047",
-    color: "#ffffff",
-    border: "2px solid #ffbf00",
-    borderRadius: "6px",
-    zIndex: "99999",
-    fontSize: "14px"
-  });
-
-  document.body.appendChild(diagnostic);
-
-  sessionStorage.setItem(key, "test123");
-} catch (error) {
-  console.warn("Session storage diagnostic unavailable.");
-}
