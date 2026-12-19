@@ -66,7 +66,25 @@ test("storage failure descriptions classify known errors without exposing unknow
   assert.match(describeTeamsStorageFailure(new Error("FailedToOpenWindow")), /could not open/);
   assert.match(describeTeamsStorageFailure(new Error("CancelledByUser")), /closed without returning/);
   assert.match(describeTeamsStorageFailure(new Error("TEAMS_STORAGE_TEST_FAILED")), /popup reported/);
+  assert.match(describeTeamsStorageFailure(new Error("TEAMS_STORAGE_TEST_RECORD_FAILED")), /could not read or validate/);
+  assert.match(describeTeamsStorageFailure(new Error("TEAMS_STORAGE_TEST_CONFIRMATION_FAILED")), /read the test record/);
   assert.match(describeTeamsStorageFailure(new Error("Teams storage test timed out.")), /timed out/);
   assert.match(describeTeamsStorageFailure(new Error("Unexpected Teams storage test confirmation.")), /unexpected confirmation/);
   assert.equal(describeTeamsStorageFailure(new Error("sensitive unexpected message")), "The diagnostic failed for an unclassified reason.");
+});
+
+test("popup reports record verification before attempting Teams confirmation", async () => {
+  const storage = createStorage();
+  const attemptId = "a".repeat(32);
+  const key = `asset-management-teams-storage-test-${attemptId}`;
+  let verified = false;
+  const teams = { authentication: { notifySuccess() { throw new Error("confirmation failed"); } } };
+
+  await assert.rejects(completeTeamsStorageDiagnostic(teams, storage, `#${attemptId}`, () => { verified = true; }));
+  assert.equal(verified, false);
+
+  storage.setItem(key, JSON.stringify({ attemptId, timestamp: Date.now() }));
+  await assert.rejects(completeTeamsStorageDiagnostic(teams, storage, `#${attemptId}`, () => { verified = true; }), /confirmation failed/);
+  assert.equal(verified, true);
+  assert.equal(storage.records.size, 0);
 });

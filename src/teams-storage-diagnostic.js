@@ -11,6 +11,10 @@ export function describeTeamsStorageFailure(error) {
       return "The diagnostic popup closed without returning a result.";
     case "TEAMS_STORAGE_TEST_FAILED":
       return "The diagnostic popup reported it could not read or confirm the test record.";
+    case "TEAMS_STORAGE_TEST_RECORD_FAILED":
+      return "The diagnostic popup could not read or validate the test record.";
+    case "TEAMS_STORAGE_TEST_CONFIRMATION_FAILED":
+      return "The diagnostic popup read the test record but could not confirm it with Teams.";
     case "Teams storage test timed out.":
       return "The diagnostic timed out waiting for the popup.";
     case "Unexpected Teams storage test confirmation.":
@@ -25,6 +29,7 @@ export async function runTeamsStorageDiagnostic(teams, storage, crypto) {
   const attemptId = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   const key = `${keyPrefix}${attemptId}`;
   const popupUrl = new URL("../teams-storage-diagnostic.html", import.meta.url);
+  popupUrl.searchParams.set("v", "20261219-2");
   popupUrl.hash = attemptId;
   let timer;
 
@@ -50,7 +55,7 @@ export async function runTeamsStorageDiagnostic(teams, storage, crypto) {
   }
 }
 
-export async function completeTeamsStorageDiagnostic(teams, storage, hash) {
+export async function completeTeamsStorageDiagnostic(teams, storage, hash, onRecordVerified) {
   const attemptId = hash.startsWith("#") ? hash.slice(1) : "";
   if (!/^[0-9a-f]{32}$/.test(attemptId)) {
     throw new Error("Invalid Teams storage test attempt.");
@@ -63,5 +68,6 @@ export async function completeTeamsStorageDiagnostic(teams, storage, hash) {
   }
 
   storage.removeItem(key);
+  onRecordVerified?.();
   await teams.authentication.notifySuccess(`${confirmationPrefix}${attemptId}`);
 }

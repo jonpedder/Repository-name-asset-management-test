@@ -19,7 +19,7 @@ import { buildInventoryReportPdf, loadPdfImage } from "./report-pdf.js?v=2026110
 import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-pdf.js?v=20261106-2";
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261214-2";
-import { describeTeamsStorageFailure, runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261219-1";
+import { describeTeamsStorageFailure, runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261219-2";
 import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261218-3";
 
 const state = {
