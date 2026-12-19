@@ -2,6 +2,24 @@ const keyPrefix = "asset-management-teams-storage-test-";
 const confirmationPrefix = "TEAMS_STORAGE_TEST_OK:";
 const maxAgeMs = 5 * 60 * 1000;
 
+export function describeTeamsStorageFailure(error) {
+  const reason = typeof error === "string" ? error : error?.message;
+  switch (reason) {
+    case "FailedToOpenWindow":
+      return "Teams could not open the diagnostic popup.";
+    case "CancelledByUser":
+      return "The diagnostic popup closed without returning a result.";
+    case "TEAMS_STORAGE_TEST_FAILED":
+      return "The diagnostic popup reported it could not read or confirm the test record.";
+    case "Teams storage test timed out.":
+      return "The diagnostic timed out waiting for the popup.";
+    case "Unexpected Teams storage test confirmation.":
+      return "The diagnostic popup returned an unexpected confirmation.";
+    default:
+      return "The diagnostic failed for an unclassified reason.";
+  }
+}
+
 export async function runTeamsStorageDiagnostic(teams, storage, crypto) {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const attemptId = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

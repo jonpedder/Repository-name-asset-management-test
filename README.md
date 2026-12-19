@@ -41,6 +41,8 @@ The Teams pages use TeamsJS 2.19.0, the minimum version [Microsoft recommends](h
 
 For a temporary, sanitized inspection, select **Inspect Teams OAuth handoff** before **Test Teams Auth**. The report checks only the custom attempt record, popup response fields, and token-exchange URL; it never displays credential values. The callback initially receives the authorization code in its URL before removing it. This diagnostic does not inspect SDK or other network requests, console output, Teams host logs, or server logs, and closing the tab can interrupt cleanup.
 
+**Test Teams Storage** reports a sanitized category for known popup failures. A closed popup or unclassified failure does not identify whether browser storage caused it.
+
 The fallback center is configured to an approximate San Mateo County map center. It is used only to create clearly labeled deterministic mock points when no resource or facility geometry can be matched; it is not an operational asset location.
 
 ## Privacy and data safety

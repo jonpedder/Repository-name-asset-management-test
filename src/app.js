@@ -19,7 +19,7 @@ import { buildInventoryReportPdf, loadPdfImage } from "./report-pdf.js?v=2026110
 import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-pdf.js?v=20261106-2";
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261214-2";
-import { runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261218-1";
+import { describeTeamsStorageFailure, runTeamsStorageDiagnostic } from "./teams-storage-diagnostic.js?v=20261219-1";
 import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261218-3";
 
 const state = {
@@ -1044,21 +1044,25 @@ setTeamsMode(teamsConnected);
     storageTestButton.type = "button";
     storageTestButton.className = "btn";
     storageTestButton.textContent = "Test Teams Storage";
+    const storageTestStatus = document.createElement("div");
+    storageTestStatus.setAttribute("role", "status");
     storageTestButton.addEventListener("click", async () => {
       storageTestButton.disabled = true;
       storageTestButton.textContent = "Testing Teams Storage...";
+      storageTestStatus.textContent = "";
       try {
         await runTeamsStorageDiagnostic(window.microsoftTeams, window.localStorage, window.crypto);
         storageTestButton.textContent = "Teams Storage Test Passed";
         toast("Teams popup read the test record and returned the expected confirmation.");
-      } catch {
+      } catch (error) {
         storageTestButton.textContent = "Teams Storage Test Failed";
-        toast("Teams storage diagnostic failed or was cancelled.", "error");
+        storageTestStatus.textContent = describeTeamsStorageFailure(error);
+        toast(storageTestStatus.textContent, "error");
       } finally {
         storageTestButton.disabled = false;
       }
     });
-    elements.signInButton.before(storageTestButton);
+    elements.signInButton.before(storageTestButton, storageTestStatus);
     const diagnosticLabel = document.createElement("label");
     const diagnosticToggle = document.createElement("input");
     diagnosticToggle.type = "checkbox";

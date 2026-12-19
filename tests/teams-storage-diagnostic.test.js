@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { completeTeamsStorageDiagnostic, runTeamsStorageDiagnostic } from "../src/teams-storage-diagnostic.js";
+import { completeTeamsStorageDiagnostic, describeTeamsStorageFailure, runTeamsStorageDiagnostic } from "../src/teams-storage-diagnostic.js";
 
 function createStorage() {
   const records = new Map();
@@ -60,4 +60,13 @@ test("popup rejects missing and expired records without confirming", async () =>
   storage.setItem(key, JSON.stringify({ attemptId, timestamp: Date.now() - 300001 }));
   await assert.rejects(completeTeamsStorageDiagnostic(teams, storage, `#${attemptId}`));
   assert.equal(confirmed, false);
+});
+
+test("storage failure descriptions classify known errors without exposing unknown messages", () => {
+  assert.match(describeTeamsStorageFailure(new Error("FailedToOpenWindow")), /could not open/);
+  assert.match(describeTeamsStorageFailure(new Error("CancelledByUser")), /closed without returning/);
+  assert.match(describeTeamsStorageFailure(new Error("TEAMS_STORAGE_TEST_FAILED")), /popup reported/);
+  assert.match(describeTeamsStorageFailure(new Error("Teams storage test timed out.")), /timed out/);
+  assert.match(describeTeamsStorageFailure(new Error("Unexpected Teams storage test confirmation.")), /unexpected confirmation/);
+  assert.equal(describeTeamsStorageFailure(new Error("sensitive unexpected message")), "The diagnostic failed for an unclassified reason.");
 });
