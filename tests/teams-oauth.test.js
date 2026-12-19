@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { authenticateTeamsOAuth, createTeamsSessionRecovery, getTeamsAuthorizeUrl, getTeamsOAuthResult, teamsOAuth } from "../src/teams-oauth.js";
+import { readFile } from "node:fs/promises";
+import { authenticateTeamsOAuth, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, prepareTeamsOAuthPopup, teamsOAuth } from "../src/teams-oauth.js";
 import { checkExistingTeamsCredential, initializeAuth, registerTeamsCredential, setTeamsMode } from "../src/auth.js";
 
 function createStorage() {
@@ -24,24 +25,36 @@ function dependencies(storage, authenticate, fetcher = async () => { throw new E
   };
 }
 
+function completePopup(url, code) {
+  const popupStorage = createStorage();
+  const state = prepareTeamsOAuthPopup(popupStorage, new URL(url).hash);
+  return consumeTeamsOAuthResult(popupStorage, new URLSearchParams({ state, code }).toString());
+}
+
 test("PKCE code handoff keeps the verifier and tokens out of storage and returns only the access credential", async () => {
   const storage = createStorage();
+  const popupStorage = createStorage();
   const fakeCode = "test-authorization-code";
   const fakeAccessToken = "test-access-token";
   const fakeRefreshToken = "test-refresh-token";
   let state;
   let challenge;
+  let startUrl;
   const authenticate = async ({ url }) => {
-    state = new URL(url).hash.slice(1);
-    const authorize = new URL(getTeamsAuthorizeUrl(storage, state));
+    startUrl = url;
+    state = prepareTeamsOAuthPopup(popupStorage, new URL(url).hash);
+    const authorize = new URL(getTeamsAuthorizeUrl(popupStorage, state));
     challenge = authorize.searchParams.get("code_challenge");
     assert.equal(authorize.searchParams.get("client_id"), teamsOAuth.clientId);
     assert.equal(authorize.searchParams.get("redirect_uri"), teamsOAuth.redirectUri);
     const [record] = storage.records.values();
     assert.deepEqual(Object.keys(JSON.parse(record)).sort(), ["challenge", "createdAt", "state"]);
     assert.doesNotMatch(record, /test-access-token|test-refresh-token/);
-    const handoff = getTeamsOAuthResult(storage, new URLSearchParams({ state, code: fakeCode }).toString());
+    assert.deepEqual([...popupStorage.records.values()], [record]);
+    const handoff = consumeTeamsOAuthResult(popupStorage, new URLSearchParams({ state, code: fakeCode }).toString());
     assert.deepEqual(JSON.parse(handoff), { type: "ARCGIS_OAUTH_CODE", version: 1, state, code: fakeCode });
+    assert.equal(popupStorage.records.size, 0);
+    assert.equal(storage.records.size, 1);
     return handoff;
   };
   const fetcher = async (url, options) => {
@@ -49,6 +62,7 @@ test("PKCE code handoff keeps the verifier and tokens out of storage and returns
     assert.equal(options.body.get("code"), fakeCode);
     assert.equal(options.body.get("redirect_uri"), teamsOAuth.redirectUri);
     const verifier = options.body.get("code_verifier");
+    assert.equal(startUrl.includes(verifier), false);
     const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     assert.equal(Buffer.from(digest).toString("base64url"), challenge);
     assert.equal([...storage.records.values()].some((record) => record.includes(verifier)), false);
@@ -66,10 +80,27 @@ test("cancellation, malformed responses, and mismatched state never exchange a c
   for (const authenticate of [
     async () => { throw new Error("cancelled"); },
     async () => "{",
-    async () => JSON.stringify({ type: "ARCGIS_OAUTH_CODE", version: 1, state: "wrong", code: "fake" })
+    async () => JSON.stringify({ type: "ARCGIS_OAUTH_CODE", version: 1, state: "a".repeat(43), code: "fake" })
   ]) {
     const storage = createStorage();
     await assert.rejects(authenticateTeamsOAuth(dependencies(storage, authenticate)));
+    assert.equal(storage.records.size, 0);
+  }
+});
+
+test("the initiating tab rejects an expired or missing attempt after a valid popup response", async () => {
+  for (const changeAttempt of [
+    (storage, key, record) => storage.setItem(key, JSON.stringify({ ...record, createdAt: Date.now() - 300001 })),
+    (storage, key) => storage.removeItem(key)
+  ]) {
+    const storage = createStorage();
+    const authenticate = async ({ url }) => {
+      const response = completePopup(url, "fake");
+      const [key, value] = storage.records.entries().next().value;
+      changeAttempt(storage, key, JSON.parse(value));
+      return response;
+    };
+    await assert.rejects(authenticateTeamsOAuth(dependencies(storage, authenticate)), /missing or expired/);
     assert.equal(storage.records.size, 0);
   }
 });
@@ -80,13 +111,51 @@ test("callback rejects missing, duplicate, or expired state and malformed author
   const key = `asset-management-test-teams-oauth-v1-${state}`;
   const put = (createdAt) => storage.setItem(key, JSON.stringify({ state, challenge: "b".repeat(43), createdAt }));
   put(Date.now());
-  assert.throws(() => getTeamsOAuthResult(storage, `state=${state}&state=${state}&code=fake`));
-  assert.throws(() => getTeamsOAuthResult(storage, `state=${state}&code=fake&code=other`));
-  assert.throws(() => getTeamsOAuthResult(storage, `state=${state}&error=access_denied`));
+  assert.throws(() => consumeTeamsOAuthResult(storage, `state=${state}&state=${state}&code=fake`));
+  assert.throws(() => consumeTeamsOAuthResult(storage, `state=${state}&code=fake&code=other`));
+  assert.equal(storage.records.size, 0);
+  put(Date.now());
+  assert.throws(() => consumeTeamsOAuthResult(storage, `state=${state}&error=access_denied`));
+  assert.equal(storage.records.size, 0);
   put(Date.now() - 300001);
   assert.throws(() => getTeamsAuthorizeUrl(storage, state));
+  assert.throws(() => consumeTeamsOAuthResult(storage, `state=${state}&code=fake`));
+  assert.equal(storage.records.size, 0);
   storage.removeItem(key);
-  assert.throws(() => getTeamsOAuthResult(storage, `state=${state}&code=fake`));
+  assert.throws(() => consumeTeamsOAuthResult(storage, `state=${state}&code=fake`));
+});
+
+test("a popup callback can be consumed only once", () => {
+  const storage = createStorage();
+  const state = "a".repeat(43);
+  prepareTeamsOAuthPopup(storage, `#${state}.${"b".repeat(43)}.${Date.now()}`);
+  const query = `state=${state}&code=fake`;
+  assert.equal(JSON.parse(consumeTeamsOAuthResult(storage, query)).state, state);
+  assert.throws(() => consumeTeamsOAuthResult(storage, query), /missing or expired/);
+});
+
+test("popup rejects malformed, expired, or future handoffs without storing them", () => {
+  const storage = createStorage();
+  const state = "a".repeat(43);
+  const challenge = "b".repeat(43);
+  for (const hash of [
+    `#${state}`,
+    `#${state}.${challenge}.bad`,
+    `#${state}.${challenge}.${Date.now() - 300001}`,
+    `#${state}.${challenge}.${Date.now() + 60000}`,
+    `#${state}.${challenge}.${Date.now()}.extra`
+  ]) {
+    assert.throws(() => prepareTeamsOAuthPopup(storage, hash));
+    assert.equal(storage.records.size, 0);
+  }
+});
+
+test("popup pages clear URLs and use popup-local session storage", async () => {
+  const start = await readFile(new URL("../teams-oauth-start.html", import.meta.url), "utf8");
+  const callback = await readFile(new URL("../teams-oauth-callback.html", import.meta.url), "utf8");
+  assert.ok(start.indexOf("history.replaceState") < start.indexOf("prepareTeamsOAuthPopup(window.sessionStorage"));
+  assert.ok(callback.indexOf("history.replaceState") < callback.indexOf("consumeTeamsOAuthResult(window.sessionStorage"));
+  assert.doesNotMatch(start + callback, /window\.localStorage/);
 });
 
 test("popup timeout removes the attempt without exchanging a code", async (t) => {
@@ -109,10 +178,7 @@ test("failed or invalid token exchanges remove the pending attempt", async () =>
     async () => { throw new Error("Network failure."); }
   ]) {
     const storage = createStorage();
-    const authenticate = async ({ url }) => {
-      const state = new URL(url).hash.slice(1);
-      return getTeamsOAuthResult(storage, new URLSearchParams({ state, code: "fake" }).toString());
-    };
+    const authenticate = async ({ url }) => completePopup(url, "fake");
     await assert.rejects(authenticateTeamsOAuth(dependencies(storage, authenticate, fetcher)));
     assert.equal(storage.records.size, 0);
   }
@@ -121,10 +187,7 @@ test("failed or invalid token exchanges remove the pending attempt", async () =>
 test("opt-in diagnostic reports only sanitized handoff and cleanup observations", async () => {
   const storage = createStorage();
   const observations = {};
-  const authenticate = async ({ url }) => {
-    const state = new URL(url).hash.slice(1);
-    return getTeamsOAuthResult(storage, new URLSearchParams({ state, code: "test-code" }).toString());
-  };
+  const authenticate = async ({ url }) => completePopup(url, "test-code");
   const fetcher = async () => ({
     ok: true,
     json: async () => ({ access_token: "test-access-token", refresh_token: "test-refresh-token", expires_in: 3600 })

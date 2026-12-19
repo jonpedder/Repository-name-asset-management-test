@@ -20,10 +20,10 @@
   <h2>ArcGIS Authentication Callback</h2>
   <p id="status" role="status">Validating ArcGIS authorization...</p>
   <script type="module">
-    import { getTeamsOAuthResult } from "./src/teams-oauth.js?v=20261218-3";
+    import { consumeTeamsOAuthResult } from "./src/teams-oauth.js?v=20261219-4";
 
     try {
-      const result = getTeamsOAuthResult(window.localStorage, teamsOAuthQuery);
+      const result = consumeTeamsOAuthResult(window.sessionStorage, teamsOAuthQuery);
       teamsOAuthQuery = "";
       await microsoftTeams.app.initialize();
       await microsoftTeams.authentication.notifySuccess(result);

@@ -35,16 +35,31 @@ function randomBase64Url(crypto) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function readAttempt(storage, state) {
+function validateAttempt(state, attempt) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(state || "")) throw new Error("Invalid OAuth state.");
-  const attempt = JSON.parse(storage.getItem(`${attemptPrefix}${state}`));
   const age = Date.now() - attempt?.createdAt;
   if (
     attempt?.state !== state ||
     !/^[A-Za-z0-9_-]{43}$/.test(attempt?.challenge || "") ||
-    !Number.isFinite(attempt?.createdAt) || !Number.isFinite(age) || age < 0 || age > attemptLifetime
+    !Number.isSafeInteger(attempt?.createdAt) || !Number.isFinite(age) || age < 0 || age > attemptLifetime
   ) throw new Error("OAuth attempt is missing or expired.");
+}
+
+function readAttempt(storage, state) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(state || "")) throw new Error("Invalid OAuth state.");
+  const attempt = JSON.parse(storage.getItem(`${attemptPrefix}${state}`));
+  validateAttempt(state, attempt);
   return attempt;
+}
+
+export function prepareTeamsOAuthPopup(storage, hash) {
+  const match = /^#([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})\.([0-9]{1,16})$/.exec(hash);
+  if (!match) throw new Error("Invalid Teams OAuth popup handoff.");
+  const [, state, challenge, createdAt] = match;
+  const attempt = { state, challenge, createdAt: Number(createdAt) };
+  validateAttempt(state, attempt);
+  storage.setItem(`${attemptPrefix}${state}`, JSON.stringify(attempt));
+  return state;
 }
 
 export function getTeamsAuthorizeUrl(storage, state) {
@@ -62,17 +77,22 @@ export function getTeamsAuthorizeUrl(storage, state) {
   return url.href;
 }
 
-export function getTeamsOAuthResult(storage, query) {
+export function consumeTeamsOAuthResult(storage, query) {
   const params = new URLSearchParams(query);
   const states = params.getAll("state");
   if (states.length !== 1) throw new Error("Invalid OAuth state.");
   const state = states[0];
-  readAttempt(storage, state);
-  const codes = params.getAll("code");
-  if (params.has("error") || codes.length !== 1 || !codes[0] || codes[0].length > 4096) {
-    throw new Error("ArcGIS authorization was denied or returned an invalid response.");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(state)) throw new Error("Invalid OAuth state.");
+  try {
+    readAttempt(storage, state);
+    const codes = params.getAll("code");
+    if (params.has("error") || codes.length !== 1 || !codes[0] || codes[0].length > 4096) {
+      throw new Error("ArcGIS authorization was denied or returned an invalid response.");
+    }
+    return JSON.stringify({ type: "ARCGIS_OAUTH_CODE", version: 1, state, code: codes[0] });
+  } finally {
+    storage.removeItem(`${attemptPrefix}${state}`);
   }
-  return JSON.stringify({ type: "ARCGIS_OAUTH_CODE", version: 1, state, code: codes[0] });
 }
 
 export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, origin, onDiagnostic }) {
@@ -83,13 +103,15 @@ export async function authenticateTeamsOAuth({ teams, storage, crypto, fetcher, 
   const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const key = `${attemptPrefix}${state}`;
   const startUrl = new URL("../teams-oauth-start.html", import.meta.url);
-  startUrl.hash = state;
+  const createdAt = Date.now();
+  startUrl.searchParams.set("v", "20261219-4");
+  startUrl.hash = `${state}.${challenge}.${createdAt}`;
   const report = (name, value) => onDiagnostic?.(name, value);
   let timer;
   let attemptCreated = false;
 
   try {
-    storage.setItem(key, JSON.stringify({ state, challenge, createdAt: Date.now() }));
+    storage.setItem(key, JSON.stringify({ state, challenge, createdAt }));
     attemptCreated = true;
     if (onDiagnostic) {
       const record = storage.getItem(key);

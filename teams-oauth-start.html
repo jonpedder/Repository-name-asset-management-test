@@ -16,12 +16,13 @@
   <h2>ArcGIS Authentication</h2>
   <p id="status" role="status">Preparing secure ArcGIS sign-in...</p>
   <script type="module">
-    import { getTeamsAuthorizeUrl } from "./src/teams-oauth.js?v=20261218-3";
+    import { getTeamsAuthorizeUrl, prepareTeamsOAuthPopup } from "./src/teams-oauth.js?v=20261219-4";
 
     try {
-      const state = window.location.hash.slice(1);
+      const handoff = window.location.hash;
       window.history.replaceState(null, "", window.location.pathname);
-      const url = getTeamsAuthorizeUrl(window.localStorage, state);
+      const state = prepareTeamsOAuthPopup(window.sessionStorage, handoff);
+      const url = getTeamsAuthorizeUrl(window.sessionStorage, state);
       document.getElementById("status").textContent = "Redirecting to ArcGIS for secure authorization...";
       window.location.replace(url);
     } catch {

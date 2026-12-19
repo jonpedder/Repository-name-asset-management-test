@@ -1,4 +1,4 @@
-import { teamsOAuth } from "./teams-oauth.js?v=20261218-3";
+import { teamsOAuth } from "./teams-oauth.js?v=20261219-4";
 
 let identityManager;
 let oauthInfo;
