@@ -1175,7 +1175,8 @@ async function main() {
     elements.serviceStatus.textContent = error.message;
     elements.mapMessage.hidden = false;
     elements.mapMessage.innerHTML = `<strong>Application could not initialize</strong><span>${escapeHtml(error.message)}</span>`;
-    byId("gateError").textContent = "Unable to initialize the application. Reload and try again.";
+    const detail = isHostedPage() ? ` ${error.message || "Unknown error."}` : "";
+    byId("gateError").textContent = `Unable to initialize the application.${detail} Reload and try again.`;
     console.error("Application initialization failed", error);
   }
 }
