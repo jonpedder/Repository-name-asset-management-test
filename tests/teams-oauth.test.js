@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { authenticateTeamsOAuth, clearTeamsRefreshSession, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, prepareTeamsOAuthPopup, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "../src/teams-oauth.js";
+import { authenticateTeamsOAuth, clearTeamsRefreshSession, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, hasTeamsRefreshSession, prepareTeamsOAuthPopup, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "../src/teams-oauth.js";
 import { checkExistingTeamsCredential, initializeAuth, registerTeamsCredential, setTeamsMode } from "../src/auth.js";
 
 function createStorage() {
@@ -113,6 +113,19 @@ test("refresh credentials are saved only in the supplied session storage and res
   assert.equal(restored.accessToken, "renewed-access-token");
   assert.equal("refreshToken" in restored, false);
   assert.equal(storage.records.size, 1);
+});
+
+test("saved-session check reports only valid, unexpired refresh sessions", () => {
+  const storage = createStorage();
+  assert.equal(hasTeamsRefreshSession(storage), false);
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token", refreshExpiresAt: Date.now() + 3600000
+  });
+  assert.equal(hasTeamsRefreshSession(storage), true);
+  storage.setItem("asset-management-test-arcgis-refresh-v1", "{not json");
+  assert.equal(hasTeamsRefreshSession(storage), false);
+  assert.equal(storage.records.size, 0);
 });
 
 test("refresh restoration clears rejected or expired refresh tokens but preserves state on transport failure", async () => {

@@ -1,5 +1,5 @@
 import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser } from "./auth.js?v=20261220-1";
-import { authenticateTeamsOAuth, clearTeamsRefreshSession, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261220-1";
+import { authenticateTeamsOAuth, clearTeamsRefreshSession, hasTeamsRefreshSession, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261220-2";
 import { loadConfig } from "./config.js?v=20261214-4";
 import { createHostMessageHandler } from "./teams-host-bridge.js";
 
@@ -7,11 +7,24 @@ const gate = document.getElementById("authGate");
 const frame = document.getElementById("appFrame");
 const button = document.getElementById("signIn");
 const error = document.getElementById("gateError");
+const message = document.getElementById("gateMessage");
+const signInMessage = message.textContent;
 const base = new URL("../", import.meta.url);
 const paths = ["index.html", "settings.html"].map((name) => new URL(name, base).pathname);
 let identityManager;
 let expiryTimer;
 let sessionRecoveryEnabled = false;
+
+function setRestoring(restoring) {
+  message.textContent = restoring ? "Restoring your ArcGIS session..." : signInMessage;
+  button.hidden = restoring;
+}
+
+try {
+  if (hasTeamsRefreshSession(window.sessionStorage)) setRestoring(true);
+} catch {
+  // Storage may be unavailable; fall back to the normal sign-in prompt.
+}
 
 async function signOut(reason) {
   clearTimeout(expiryTimer);
@@ -126,10 +139,12 @@ async function initialize() {
       error.textContent = "The saved ArcGIS session could not be restored. Select Sign in to authenticate again.";
     }
   }
+  setRestoring(false);
   button.disabled = false;
 }
 
 initialize().catch((failure) => {
+  setRestoring(false);
   console.error("Teams test host initialization failed", failure);
   error.textContent = "Unable to initialize the Teams test application. Check the portal configuration and reload.";
 });

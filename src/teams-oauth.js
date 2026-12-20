@@ -86,6 +86,14 @@ export function storeTeamsRefreshSession(storage, credential) {
   return true;
 }
 
+export function hasTeamsRefreshSession(storage) {
+  try {
+    return readRefreshSession(storage) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function clearTeamsRefreshSession(storage) {
   storage.removeItem(refreshSessionKey);
 }
