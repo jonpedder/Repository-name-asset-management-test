@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 const basePath = new URL("../index.html", import.meta.url).pathname;
 const origin = "https://example.test";
@@ -8,7 +9,21 @@ const parent = { messages: [], postMessage(...args) { this.messages.push(args); 
 globalThis.location = new URL(`${origin}${basePath}?arcgis-auth-origin=${encodeURIComponent(origin)}&arcgis-auth-portal=${encodeURIComponent(portal)}`);
 globalThis.window = { parent };
 globalThis.document = { addEventListener() {} };
-const { appPageUrl, assertHostedConfig, isHostedPage, notifyHostSignOut } = await import("../src/teams-child.js");
+const { appPageUrl, assertHostedConfig, isHostedPage, notifyHostSignOut, requestHostCredential } = await import("../src/teams-child.js");
+const appSource = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
+
+function createMessageWindow(onPostMessage) {
+  const listeners = new Set();
+  const parentWindow = {
+    postMessage: (message, targetOrigin) => onPostMessage(message, targetOrigin, parentWindow, listeners)
+  };
+  return {
+    parent: parentWindow,
+    addEventListener: (type, listener) => { if (type === "message") listeners.add(listener); },
+    removeEventListener: (type, listener) => { if (type === "message") listeners.delete(listener); },
+    listeners
+  };
+}
 
 test("hosted navigation retains authentication parameters and existing query and hash", () => {
   assert.equal(isHostedPage(), true);
@@ -29,4 +44,42 @@ test("standalone navigation does not add host parameters or notify a parent", ()
   assert.equal(isHostedPage(), false);
   assert.equal(new URL(appPageUrl("./settings.html?tour=1")).searchParams.has("arcgis-auth-origin"), false);
   assert.equal(notifyHostSignOut(), false);
+});
+
+test("hosted pages request credentials only from their same-origin parent", async () => {
+  const credential = { server: `${portal.replace("/sharing/rest", "")}/sharing/rest`, ssl: true, expires: Date.now() + 60000, token: "host-token" };
+  let request;
+  const targetWindow = createMessageWindow((message, targetOrigin, parentWindow, listeners) => {
+    request = [message, targetOrigin];
+    queueMicrotask(() => {
+      for (const listener of listeners) {
+        listener({ origin: "https://other.test", source: parentWindow, data: { type: "arcgis:auth:credential", credential } });
+        listener({ origin, source: {}, data: { type: "arcgis:auth:credential", credential } });
+        listener({ origin, source: parentWindow, data: { type: "arcgis:auth:credential", credential } });
+      }
+    });
+  });
+
+  assert.deepEqual(await requestHostCredential({ targetWindow, origin, timeoutMs: 100 }), credential);
+  assert.deepEqual(request, [{ type: "arcgis:auth:requestCredential" }, origin]);
+  assert.equal(targetWindow.listeners.size, 0);
+});
+
+test("hosted credential requests reject host errors and time out", async () => {
+  const rejectingWindow = createMessageWindow((_, __, parentWindow, listeners) => {
+    queueMicrotask(() => {
+      for (const listener of listeners) {
+        listener({ origin, source: parentWindow, data: { type: "arcgis:auth:error", error: { message: "Sign in again." } } });
+      }
+    });
+  });
+  await assert.rejects(requestHostCredential({ targetWindow: rejectingWindow, origin, timeoutMs: 100 }), /Sign in again/);
+
+  const silentWindow = createMessageWindow(() => {});
+  await assert.rejects(requestHostCredential({ targetWindow: silentWindow, origin, timeoutMs: 5 }), /Timed out/);
+});
+
+test("hosted app registers the parent credential instead of starting another OAuth flow", () => {
+  assert.match(appSource, /async function registerHostedCredential\(\)[\s\S]*?await registerTeamsCredential\(/);
+  assert.match(appSource, /if \(isHostedPage\(\) && !state\.signedIn\) \{\s*await registerHostedCredential\(\);\s*\}/);
 });

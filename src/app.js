@@ -20,7 +20,7 @@ import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261219-7";
 import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261219-6";
-import { assertHostedConfig, isHostedPage, notifyHostSignOut } from "./teams-child.js";
+import { assertHostedConfig, isHostedPage, notifyHostSignOut, requestHostCredential } from "./teams-child.js?v=20261220-8";
 
 const state = {
   config: null,
@@ -764,6 +764,28 @@ function consumeStagedImport() {
   if (records.length) elements.mapMessage.hidden = true;
 }
 
+async function registerHostedCredential() {
+  const hostedCredential = await requestHostCredential();
+  const portalUrl = state.config.portalUrl.replace(/\/+$/, "");
+  if (
+    hostedCredential?.server !== `${portalUrl}/sharing/rest` ||
+    hostedCredential.ssl !== true
+  ) {
+    throw new Error("The Teams host returned an unexpected ArcGIS credential.");
+  }
+  await registerTeamsCredential({
+    type: "ARCGIS_OAUTH_CREDENTIAL",
+    version: 1,
+    portalUrl,
+    clientId: state.config.oauth.clientId,
+    accessToken: hostedCredential.token,
+    expiresAt: hostedCredential.expires
+  });
+  state.signedIn = true;
+  state.user = await getAuthenticatedUser();
+  presentSession();
+}
+
 async function loadOperationalData() {
   setStatus("Loading operational data", "busy");
   elements.mapMessage.hidden = false;
@@ -1143,10 +1165,7 @@ async function main() {
     elements.signInButton.disabled = !auth.oauthConfigured || teamsConnected;
     presentSession();
     if (isHostedPage() && !state.signedIn) {
-      await signIn();
-      state.signedIn = true;
-      state.user = await getAuthenticatedUser();
-      presentSession();
+      await registerHostedCredential();
     }
     if (state.signedIn) await openAuthenticatedApp();
     if (teamsRetryButton) teamsRetryButton.disabled = false;
