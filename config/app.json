@@ -15,6 +15,9 @@
     "redirectUrl": "https://jonpedder.github.io/Repository-name-asset-management-test/",
     "popupCallbackUrl": "https://jonpedder.github.io/Repository-name-asset-management-test/oauth-callback.html"
   },
+  "teamsTestSessionRecovery": {
+    "enabled": true
+  },
   "map": {
     "basemap": "dark-gray-vector",
     "center": {

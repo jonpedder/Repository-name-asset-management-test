@@ -1,5 +1,5 @@
-import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser } from "./auth.js?v=20261219-3";
-import { authenticateTeamsOAuth, teamsOAuth } from "./teams-oauth.js?v=20261219-6";
+import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser } from "./auth.js?v=20261220-1";
+import { authenticateTeamsOAuth, clearTeamsRefreshSession, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261220-1";
 import { loadConfig } from "./config.js?v=20261214-4";
 import { createHostMessageHandler } from "./teams-host-bridge.js";
 
@@ -11,15 +11,36 @@ const base = new URL("../", import.meta.url);
 const paths = ["index.html", "settings.html"].map((name) => new URL(name, base).pathname);
 let identityManager;
 let expiryTimer;
+let sessionRecoveryEnabled = false;
 
-function signOut(reason) {
+async function signOut(reason) {
   clearTimeout(expiryTimer);
   frame.hidden = true;
   frame.removeAttribute("src");
   identityManager.destroyCredentials();
-  error.textContent = reason === "expired" ? "Your session expired. Please sign in again." : "";
   gate.hidden = false;
-  button.disabled = false;
+  button.disabled = reason !== "expired";
+  error.textContent = reason === "expired" ? "Your session expired. Select Sign in to continue." : "";
+  if (reason === "expired" && sessionRecoveryEnabled) {
+    button.disabled = false;
+    return;
+  }
+  if (!sessionRecoveryEnabled) {
+    try {
+      clearTeamsRefreshSession(window.sessionStorage);
+    } catch {
+      error.textContent = "Signed out of this tab, but saved session data could not be cleared.";
+    }
+    button.disabled = false;
+    return;
+  }
+  try {
+    await revokeTeamsOAuthSession({ storage: window.sessionStorage, fetcher: window.fetch.bind(window) });
+  } catch {
+    error.textContent = "You are signed out of this tab, but ArcGIS token revocation could not be confirmed.";
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function openApp(credential) {
@@ -50,6 +71,16 @@ button.addEventListener("click", async () => {
       fetcher: window.fetch.bind(window), origin: window.location.origin
     });
     await registerTeamsCredential(result);
+    if (sessionRecoveryEnabled) {
+      try {
+        if (!storeTeamsRefreshSession(window.sessionStorage, result)) {
+          throw new Error("ArcGIS did not provide a usable refresh credential for this test.");
+        }
+      } catch (failure) {
+        identityManager.destroyCredentials();
+        throw failure;
+      }
+    }
     const credential = identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`);
     if (!credential) throw new Error("ArcGIS credential registration failed.");
     const user = await getAuthenticatedUser();
@@ -70,6 +101,7 @@ async function initialize() {
       !config.oauth?.enabled || config.oauth.clientId !== teamsOAuth.clientId) {
     throw new Error("The configured portal or OAuth client does not match the Teams test registration.");
   }
+  sessionRecoveryEnabled = config.teamsTestSessionRecovery?.enabled === true;
   setTeamsMode(true);
   await initializeAuth(config);
   [identityManager] = await $arcgis.import(["@arcgis/core/identity/IdentityManager.js"]);
@@ -77,6 +109,23 @@ async function initialize() {
     frame, origin: location.origin, allowedPaths: paths,
     getCredential: () => identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`), signOut
   }));
+  if (sessionRecoveryEnabled) {
+    try {
+      const credential = await restoreTeamsOAuthSession({
+        storage: window.sessionStorage,
+        fetcher: window.fetch.bind(window)
+      });
+      if (credential) {
+        await registerTeamsCredential(credential);
+        const user = await getAuthenticatedUser();
+        const registered = identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`);
+        if (registered && user?.username) registered.userId = user.username;
+        if (registered) openApp(registered);
+      }
+    } catch {
+      error.textContent = "The saved ArcGIS session could not be restored. Select Sign in to authenticate again.";
+    }
+  }
   button.disabled = false;
 }
 

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { authenticateTeamsOAuth, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, prepareTeamsOAuthPopup, teamsOAuth } from "../src/teams-oauth.js";
+import { authenticateTeamsOAuth, clearTeamsRefreshSession, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, prepareTeamsOAuthPopup, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "../src/teams-oauth.js";
 import { checkExistingTeamsCredential, initializeAuth, registerTeamsCredential, setTeamsMode } from "../src/auth.js";
 
 function createStorage() {
@@ -31,7 +31,7 @@ function completePopup(url, code) {
   return consumeTeamsOAuthResult(popupStorage, new URLSearchParams({ state, code }).toString());
 }
 
-test("PKCE code handoff keeps the verifier and tokens out of storage and returns only the access credential", async () => {
+test("PKCE code handoff keeps the verifier and tokens out of temporary storage and returns refresh data only in memory", async () => {
   const storage = createStorage();
   const popupStorage = createStorage();
   const fakeCode = "test-authorization-code";
@@ -66,13 +66,138 @@ test("PKCE code handoff keeps the verifier and tokens out of storage and returns
     const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     assert.equal(Buffer.from(digest).toString("base64url"), challenge);
     assert.equal([...storage.records.values()].some((record) => record.includes(verifier)), false);
-    return { ok: true, json: async () => ({ access_token: fakeAccessToken, refresh_token: fakeRefreshToken, expires_in: 3600 }) };
+    return {
+      ok: true,
+      json: async () => ({
+        access_token: fakeAccessToken,
+        refresh_token: fakeRefreshToken,
+        expires_in: 3600,
+        refresh_token_expires_in: 604800
+      })
+    };
   };
 
   const credential = await authenticateTeamsOAuth(dependencies(storage, authenticate, fetcher));
   assert.equal(credential.accessToken, fakeAccessToken);
   assert.equal(credential.clientId, teamsOAuth.clientId);
-  assert.equal("refreshToken" in credential, false);
+  assert.equal(credential.refreshToken, fakeRefreshToken);
+  assert.ok(credential.refreshExpiresAt > Date.now());
+  assert.equal(storage.records.size, 0);
+});
+
+test("refresh credentials are saved only in the supplied session storage and restored through HTTPS POST", async () => {
+  const storage = createStorage();
+  const credential = {
+    portalUrl: teamsOAuth.portalUrl,
+    clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token",
+    refreshExpiresAt: Date.now() + 3600000
+  };
+  assert.equal(storeTeamsRefreshSession(storage, credential), true);
+  assert.equal(storage.records.size, 1);
+  const [record] = storage.records.values();
+  assert.match(record, /test-refresh-token/);
+
+  const restored = await restoreTeamsOAuthSession({
+    storage,
+    fetcher: async (url, options) => {
+      assert.equal(url, `${teamsOAuth.portalUrl}/sharing/rest/oauth2/token`);
+      assert.equal(options.method, "POST");
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.body.get("grant_type"), "refresh_token");
+      assert.equal(options.body.get("refresh_token"), "test-refresh-token");
+      return { ok: true, json: async () => ({ access_token: "renewed-access-token", expires_in: 1800 }) };
+    }
+  });
+  assert.equal(restored.accessToken, "renewed-access-token");
+  assert.equal("refreshToken" in restored, false);
+  assert.equal(storage.records.size, 1);
+});
+
+test("refresh restoration clears rejected or expired refresh tokens but preserves state on transport failure", async () => {
+  const storage = createStorage();
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token", refreshExpiresAt: Date.now() + 3600000
+  });
+  assert.equal(await restoreTeamsOAuthSession({
+    storage,
+    fetcher: async () => ({ ok: true, json: async () => ({ error: { code: 400 } }) })
+  }), null);
+  assert.equal(storage.records.size, 0);
+
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token", refreshExpiresAt: Date.now() + 3600000
+  });
+  await assert.rejects(restoreTeamsOAuthSession({
+    storage, fetcher: async () => { throw new Error("Network failure."); }
+  }), /Network failure/);
+  assert.equal(storage.records.size, 1);
+
+  clearTeamsRefreshSession(storage);
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "expired-refresh-token", refreshExpiresAt: Date.now() - 1
+  });
+  assert.equal(await restoreTeamsOAuthSession({ storage, fetcher: async () => { throw new Error("Unexpected request."); } }), null);
+  assert.equal(storage.records.size, 0);
+});
+
+test("refresh restoration replaces a rotated refresh token before returning the access credential", async () => {
+  const storage = createStorage();
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "original-refresh-token", refreshExpiresAt: Date.now() + 3600000
+  });
+  const restored = await restoreTeamsOAuthSession({
+    storage,
+    fetcher: async (_url, options) => {
+      assert.equal(options.body.get("refresh_token"), "original-refresh-token");
+      return {
+        ok: true,
+        json: async () => ({
+          access_token: "renewed-access-token",
+          expires_in: 1800,
+          refresh_token: "rotated-refresh-token",
+          refresh_token_expires_in: 604800
+        })
+      };
+    }
+  });
+  assert.equal(restored.accessToken, "renewed-access-token");
+  assert.match([...storage.records.values()][0], /rotated-refresh-token/);
+  assert.doesNotMatch([...storage.records.values()][0], /original-refresh-token/);
+});
+
+test("sign-out removes the saved refresh token and requires confirmed ArcGIS revocation", async () => {
+  const storage = createStorage();
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token", refreshExpiresAt: Date.now() + 3600000
+  });
+  await revokeTeamsOAuthSession({
+    storage,
+    fetcher: async (url, options) => {
+      assert.equal(url, `${teamsOAuth.portalUrl}/sharing/rest/oauth2/revokeToken`);
+      assert.equal(options.method, "POST");
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.body.get("auth_token"), "test-refresh-token");
+      assert.equal(options.body.get("token_type_hint"), "refresh_token");
+      return { ok: true, json: async () => ({ success: true }) };
+    }
+  });
+  assert.equal(storage.records.size, 0);
+
+  storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl, clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token", refreshExpiresAt: Date.now() + 3600000
+  });
+  await assert.rejects(revokeTeamsOAuthSession({
+    storage, fetcher: async () => ({ ok: true, json: async () => ({ success: false }) })
+  }), /not confirmed/);
   assert.equal(storage.records.size, 0);
 });
 
