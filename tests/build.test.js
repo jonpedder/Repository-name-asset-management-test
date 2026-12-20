@@ -18,10 +18,10 @@ test("runtime uses the required SDK loader and full-page OAuth redirect", async 
   const styles = await readFile(new URL("../styles/app.css", import.meta.url), "utf8");
   const config = JSON.parse(await readFile(new URL("../config/app.json", import.meta.url), "utf8"));
   assert.match(html, /<script type="module" src="https:\/\/js\.arcgis\.com\/5\.1\/"><\/script>/);
-  assert.equal(config.oauth.clientId, "2eURPxapfMdaZiS7");
+  assert.equal(config.oauth.clientId, "G0v7gtANMj18q3sy");
   assert.equal(config.oauth.mode, "redirect");
-  assert.equal(config.oauth.redirectUrl, "https://jonpedder.github.io/asset-management/");
-  assert.equal(config.oauth.popupCallbackUrl, "https://jonpedder.github.io/asset-management/oauth-callback.html");
+  assert.equal(config.oauth.redirectUrl, "https://jonpedder.github.io/Repository-name-asset-management-test/");
+  assert.equal(config.oauth.popupCallbackUrl, "https://jonpedder.github.io/Repository-name-asset-management-test/oauth-callback.html");
   assert.match(auth, /popup:\s*!redirectMode/);
   assert.match(auth, /history\.replaceState/);
   assert.match(auth, /@arcgis\/core\/portal\/Portal\.js/);
@@ -88,7 +88,7 @@ test("Teams sign-in and retry use the production flow without a test control", a
 test("Teams OAuth uses the separate test application's existing registration", async () => {
   const config = JSON.parse(await readFile(new URL("../config/app.json", import.meta.url), "utf8"));
   assert.equal(teamsOAuth.portalUrl, config.portalUrl.replace(/\/$/, ""));
-  assert.notEqual(teamsOAuth.clientId, config.oauth.clientId);
+  assert.equal(teamsOAuth.clientId, config.oauth.clientId);
   assert.equal(teamsOAuth.clientId, "G0v7gtANMj18q3sy");
   assert.equal(teamsOAuth.redirectUri, "https://jonpedder.github.io/Repository-name-asset-management-test/teams-oauth-callback.html");
 });

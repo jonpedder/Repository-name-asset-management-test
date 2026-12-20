@@ -10,10 +10,10 @@
   },
   "oauth": {
     "enabled": true,
-    "clientId": "2eURPxapfMdaZiS7",
+    "clientId": "G0v7gtANMj18q3sy",
     "mode": "redirect",
-    "redirectUrl": "https://jonpedder.github.io/asset-management/",
-    "popupCallbackUrl": "https://jonpedder.github.io/asset-management/oauth-callback.html"
+    "redirectUrl": "https://jonpedder.github.io/Repository-name-asset-management-test/",
+    "popupCallbackUrl": "https://jonpedder.github.io/Repository-name-asset-management-test/oauth-callback.html"
   },
   "map": {
     "basemap": "dark-gray-vector",
