@@ -55,12 +55,17 @@ const state = {
 
 const byId = (id) => document.getElementById(id);
 const elements = {};
+const hasHostedLoadId = new URLSearchParams(location.search).has("teams-app-load");
 let teamsSessionRecovery;
 let teamsRetryButton;
 let setTeamsAuthBusy;
 let teamsAuthBusy = false;
 let teamsConnected = false;
 let teamsAuthInProgress = false;
+
+function setHostedAuthDiagnostic(stage) {
+  if (hasHostedLoadId) byId("gateError").textContent = `Teams test startup: ${stage}`;
+}
 
 function cacheElements() {
   ["workspace", "inventoryResizeHandle", "systemStatus", "authStatus", "serviceStatus", "sessionChip", "sessionDot", "sessionUser", "sessionState", "signInButton", "signOutButton", "demoButton", "reportType", "exportReportButton", "resourceSearch", "sourceFilter", "facilityFilter", "cityFilter", "zipFilter", "clearFilters", "activeFilters", "bulkFacility", "bulkPreview", "bulkStatus", "applyBulkFacility", "bulkToggle", "bulkContent", "resetSortOrder", "selectedCount", "selectAllVisible", "resourceRows", "facilityRows", "addFacilityButton", "inventoryCount", "resourceCount", "facilityCount", "resourceTab", "facilityTab", "nerisTab", "resourcePanel", "facilityPanel", "nerisPanel", "detailPanel", "detailClose", "detail", "verifiedRecords", "verifiedQuantity", "importedRecords", "importedQuantity", "coverageMetric", "mockedToggle", "lastUpdated", "mapMessage", "toastRegion", "removeFacilityDialog", "removeFacilityMessage", "confirmRemoveFacility", "cancelRemoveFacility"].forEach((id) => { elements[id] = byId(id); });
@@ -1087,12 +1092,15 @@ async function openAuthenticatedApp() {
 }
 
 async function main() {
+  setHostedAuthDiagnostic("application script started");
   cacheElements();
   elements.signInButton.disabled = true;
   bindEvents();
   setInventoryType(state.inventoryType);
-  teamsConnected = isHostedPage() ? false : await initializeTeams();
-  setTeamsMode(teamsConnected || isHostedPage());
+  const hostedPage = isHostedPage();
+  setHostedAuthDiagnostic(hostedPage ? "embedded host recognized" : "embedded host context not recognized");
+  teamsConnected = hostedPage ? false : await initializeTeams();
+  setTeamsMode(teamsConnected || hostedPage);
   if (teamsConnected) {
     const retryButton = document.createElement("button");
     retryButton.type = "button";
@@ -1139,23 +1147,30 @@ async function main() {
   }
 
   try {
+    setHostedAuthDiagnostic("loading application configuration");
     state.config = await loadConfig("./config/app.json");
+    setHostedAuthDiagnostic("application configuration loaded");
     assertHostedConfig(state.config);
     applyPresentation(state.config);
     byId("serviceItemId").textContent = state.config.featureServiceItemId;
     state.stagedImport = readImportSession();
     elements.sourceFilter.value = state.config.operatorDefaults?.defaultSourceFilter || "";
     elements.mockedToggle.checked = state.config.operatorDefaults?.showMockedPoints !== false;
+    setHostedAuthDiagnostic("initializing ArcGIS authentication");
     const auth = await initializeAuth(state.config);
+    setHostedAuthDiagnostic("ArcGIS authentication initialized");
     state.signedIn = auth.signedIn;
     state.oauthConfigured = auth.oauthConfigured;
     state.user = auth.user;
     elements.authStatus.textContent = auth.signedIn ? "Authenticated session found" : auth.oauthConfigured ? "Not signed in · OAuth configured" : "OAuth not configured";
     elements.signInButton.disabled = !auth.oauthConfigured || teamsConnected;
     presentSession();
+    const needsHostedCredential = hostedPage && !state.signedIn;
+    if (needsHostedCredential) setHostedAuthDiagnostic("requesting credential from host");
     if (isHostedPage() && !state.signedIn) {
       await registerHostedCredential();
     }
+    if (needsHostedCredential) setHostedAuthDiagnostic("host credential registered");
     if (state.signedIn) await openAuthenticatedApp();
     if (teamsRetryButton) teamsRetryButton.disabled = false;
     if (setTeamsAuthBusy) setTeamsAuthBusy(false);
