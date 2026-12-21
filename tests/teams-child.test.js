@@ -9,7 +9,7 @@ const parent = { messages: [], postMessage(...args) { this.messages.push(args); 
 globalThis.location = new URL(`${origin}${basePath}?arcgis-auth-origin=${encodeURIComponent(origin)}&arcgis-auth-portal=${encodeURIComponent(portal)}`);
 globalThis.window = { parent };
 globalThis.document = { addEventListener() {} };
-const { appPageUrl, assertHostedConfig, isHostedPage, notifyHostSignOut, requestHostCredential } = await import("../src/teams-child.js");
+const { appPageUrl, assertHostedConfig, createHostedOAuthResponse, isHostedPage, notifyHostSignOut, requestHostCredential } = await import("../src/teams-child.js");
 const appSource = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
 
 function createMessageWindow(onPostMessage) {
@@ -77,6 +77,27 @@ test("hosted credential requests reject host errors and time out", async () => {
 
   const silentWindow = createMessageWindow(() => {});
   await assert.rejects(requestHostCredential({ targetWindow: silentWindow, origin, timeoutMs: 5 }), /Timed out/);
+});
+
+test("host credentials are registered against configured portal rather than SDK server metadata", () => {
+  const expires = Date.now() + 60000;
+  assert.deepEqual(createHostedOAuthResponse({
+    token: "host-token",
+    expires,
+    server: `${origin}/sharing`,
+    ssl: true
+  }, { portalUrl: portal.replace("/sharing/rest", "/"), clientId: "test-client" }), {
+    type: "ARCGIS_OAUTH_CREDENTIAL",
+    version: 1,
+    portalUrl: portal.replace("/sharing/rest", ""),
+    clientId: "test-client",
+    accessToken: "host-token",
+    expiresAt: expires
+  });
+  assert.throws(() => createHostedOAuthResponse({
+    token: "host-token",
+    expires: Date.now() + 1000
+  }, { portalUrl: origin, clientId: "test-client" }), /missing or expired/);
 });
 
 test("hosted app registers the parent credential instead of starting another OAuth flow", () => {

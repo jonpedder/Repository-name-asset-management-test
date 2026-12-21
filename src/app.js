@@ -20,7 +20,7 @@ import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261219-7";
 import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261219-6";
-import { assertHostedConfig, isHostedPage, notifyHostSignOut, requestHostCredential } from "./teams-child.js?v=20261220-8";
+import { assertHostedConfig, createHostedOAuthResponse, isHostedPage, notifyHostSignOut, requestHostCredential } from "./teams-child.js?v=20261221-1";
 
 const state = {
   config: null,
@@ -766,21 +766,10 @@ function consumeStagedImport() {
 
 async function registerHostedCredential() {
   const hostedCredential = await requestHostCredential();
-  const portalUrl = state.config.portalUrl.replace(/\/+$/, "");
-  if (
-    hostedCredential?.server !== `${portalUrl}/sharing/rest` ||
-    hostedCredential.ssl !== true
-  ) {
-    throw new Error("The Teams host returned an unexpected ArcGIS credential.");
-  }
-  await registerTeamsCredential({
-    type: "ARCGIS_OAUTH_CREDENTIAL",
-    version: 1,
-    portalUrl,
-    clientId: state.config.oauth.clientId,
-    accessToken: hostedCredential.token,
-    expiresAt: hostedCredential.expires
-  });
+  await registerTeamsCredential(createHostedOAuthResponse(hostedCredential, {
+    portalUrl: state.config.portalUrl,
+    clientId: state.config.oauth.clientId
+  }));
   state.signedIn = true;
   state.user = await getAuthenticatedUser();
   presentSession();

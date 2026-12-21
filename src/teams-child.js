@@ -27,6 +27,26 @@ export function notifyHostSignOut() {
   return true;
 }
 
+export function createHostedOAuthResponse(credential, { portalUrl, clientId }) {
+  const expectedPortal = portalUrl.replace(/\/+$/, "");
+  if (
+    typeof credential?.token !== "string" ||
+    !credential.token ||
+    !Number.isFinite(credential.expires) ||
+    credential.expires <= Date.now() + 30000
+  ) {
+    throw new Error("The Teams host returned a missing or expired ArcGIS credential.");
+  }
+  return {
+    type: "ARCGIS_OAUTH_CREDENTIAL",
+    version: 1,
+    portalUrl: expectedPortal,
+    clientId,
+    accessToken: credential.token,
+    expiresAt: credential.expires
+  };
+}
+
 export function requestHostCredential({ targetWindow = window, origin = location.origin, timeoutMs = 10000 } = {}) {
   if (!targetWindow.parent || targetWindow.parent === targetWindow) {
     return Promise.reject(new Error("The Teams host is unavailable."));
