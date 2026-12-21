@@ -1,5 +1,13 @@
 const signOutType = "asset-management-test:sign-out";
 
+export function createHostedAppUrl({ base, origin, portalUrl, loadId }) {
+  const url = new URL("index.html", base);
+  url.searchParams.set("arcgis-auth-origin", origin);
+  url.searchParams.set("arcgis-auth-portal", `${portalUrl}/sharing/rest`);
+  url.searchParams.set("teams-app-load", String(loadId));
+  return url;
+}
+
 export function createHostMessageHandler({ frame, origin, allowedPaths, getCredential, signOut }) {
   return (event) => {
     if (event.origin !== origin || !frame.contentWindow || event.source !== frame.contentWindow) return;

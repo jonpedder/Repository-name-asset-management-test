@@ -88,6 +88,8 @@ export function appPageUrl(target) {
   if (isHostedPage() && url.origin === location.origin && paths.includes(url.pathname)) {
     url.searchParams.set("arcgis-auth-origin", location.origin);
     url.searchParams.set("arcgis-auth-portal", portal);
+    const loadId = new URLSearchParams(location.search).get("teams-app-load");
+    if (/^\d{13}$/.test(loadId || "")) url.searchParams.set("teams-app-load", loadId);
   }
   return url.href;
 }

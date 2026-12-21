@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHostMessageHandler } from "../src/teams-host-bridge.js";
+import { createHostedAppUrl, createHostMessageHandler } from "../src/teams-host-bridge.js";
 
 function setup() {
   const messages = [];
@@ -18,6 +18,26 @@ function setup() {
     expire: () => { credential = { ...credential, expires: Date.now() }; }
   };
 }
+
+test("host app URL includes auth context and a per-load cache key", () => {
+  const first = createHostedAppUrl({
+    base: "https://example.test/test/",
+    origin: "https://example.test",
+    portalUrl: "https://publicsafety.maps.arcgis.com",
+    loadId: 123
+  });
+  const second = createHostedAppUrl({
+    base: "https://example.test/test/",
+    origin: "https://example.test",
+    portalUrl: "https://publicsafety.maps.arcgis.com",
+    loadId: 456
+  });
+  assert.equal(first.pathname, "/test/index.html");
+  assert.equal(first.searchParams.get("arcgis-auth-origin"), "https://example.test");
+  assert.equal(first.searchParams.get("arcgis-auth-portal"), "https://publicsafety.maps.arcgis.com/sharing/rest");
+  assert.equal(first.searchParams.get("teams-app-load"), "123");
+  assert.notEqual(first.href, second.href);
+});
 
 test("host only shares a credential with its approved frame and pages", () => {
   const s = setup();

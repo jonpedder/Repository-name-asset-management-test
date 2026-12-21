@@ -6,7 +6,7 @@ const basePath = new URL("../index.html", import.meta.url).pathname;
 const origin = "https://example.test";
 const portal = "https://publicsafety.maps.arcgis.com/sharing/rest";
 const parent = { messages: [], postMessage(...args) { this.messages.push(args); } };
-globalThis.location = new URL(`${origin}${basePath}?arcgis-auth-origin=${encodeURIComponent(origin)}&arcgis-auth-portal=${encodeURIComponent(portal)}`);
+globalThis.location = new URL(`${origin}${basePath}?arcgis-auth-origin=${encodeURIComponent(origin)}&arcgis-auth-portal=${encodeURIComponent(portal)}&teams-app-load=1797872014182`);
 globalThis.window = { parent };
 globalThis.document = { addEventListener() {} };
 const { appPageUrl, assertHostedConfig, createHostedOAuthResponse, isHostedPage, notifyHostSignOut, requestHostCredential } = await import("../src/teams-child.js");
@@ -31,6 +31,7 @@ test("hosted navigation retains authentication parameters and existing query and
   assert.equal(url.searchParams.get("tour"), "1");
   assert.equal(url.searchParams.get("arcgis-auth-origin"), origin);
   assert.equal(url.searchParams.get("arcgis-auth-portal"), portal);
+  assert.equal(url.searchParams.get("teams-app-load"), "1797872014182");
   assert.equal(url.hash, "#demo-video-guide");
   assert.equal(new URL(appPageUrl("https://other.test/")).search, "");
   assert.equal(notifyHostSignOut(), true);

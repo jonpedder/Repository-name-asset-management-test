@@ -20,7 +20,7 @@ import { buildGapStatusReportPdf, buildGapSummaryReportPdf } from "./gap-report-
 import { getNerisState, initializeNeris, setNerisVisible } from "./neris.js?v=20261214-16";
 import { initializeGuidedTour } from "./guided-tour.js?v=20261219-7";
 import { authenticateTeamsOAuth, createTeamsSessionRecovery } from "./teams-oauth.js?v=20261219-6";
-import { assertHostedConfig, createHostedOAuthResponse, isHostedPage, notifyHostSignOut, requestHostCredential } from "./teams-child.js?v=20261221-1";
+import { assertHostedConfig, createHostedOAuthResponse, isHostedPage, notifyHostSignOut, requestHostCredential } from "./teams-child.js?v=20261221-2";
 
 const state = {
   config: null,

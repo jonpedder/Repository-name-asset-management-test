@@ -1,7 +1,7 @@
 import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser } from "./auth.js?v=20261220-1";
 import { authenticateTeamsOAuth, clearTeamsRefreshSession, hasTeamsRefreshSession, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261220-2";
 import { loadConfig } from "./config.js?v=20261214-4";
-import { createHostMessageHandler } from "./teams-host-bridge.js";
+import { createHostedAppUrl, createHostMessageHandler } from "./teams-host-bridge.js?v=20261221-2";
 
 const gate = document.getElementById("authGate");
 const frame = document.getElementById("appFrame");
@@ -67,9 +67,12 @@ function openApp(credential) {
     return true;
   };
   if (!checkExpiry()) return;
-  const url = new URL("index.html", base);
-  url.searchParams.set("arcgis-auth-origin", location.origin);
-  url.searchParams.set("arcgis-auth-portal", `${teamsOAuth.portalUrl}/sharing/rest`);
+  const url = createHostedAppUrl({
+    base,
+    origin: location.origin,
+    portalUrl: teamsOAuth.portalUrl,
+    loadId: Date.now()
+  });
   frame.src = url.href;
   gate.hidden = true;
   frame.hidden = false;
