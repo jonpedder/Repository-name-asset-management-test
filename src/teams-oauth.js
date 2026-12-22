@@ -8,6 +8,56 @@ const attemptPrefix = "asset-management-test-teams-oauth-v1-";
 const attemptLifetime = 5 * 60 * 1000;
 const previousTeamsAuthKey = "asset-management-test-previous-teams-auth-v1";
 const refreshSessionKey = "asset-management-test-arcgis-refresh-v1";
+const identityStorageKey = "asset-management-test-teams-identity-v1";
+
+export function saveTeamsIdentity(storage, identityManager) {
+  const serialized = JSON.stringify(identityManager.toJSON());
+  if (!serialized) throw new Error("ArcGIS credential state could not be serialized.");
+  storage.setItem(identityStorageKey, serialized);
+}
+
+export function hasTeamsIdentity(storage) {
+  return storage.getItem(identityStorageKey) !== null;
+}
+
+export function clearTeamsIdentity(storage) {
+  storage.removeItem(identityStorageKey);
+}
+
+export async function restoreTeamsIdentity({ storage, identityManager, verify }) {
+  const serialized = storage.getItem(identityStorageKey);
+  if (serialized === null) return null;
+  let saved;
+  try {
+    saved = JSON.parse(serialized);
+  } catch {
+    clearTeamsIdentity(storage);
+    return null;
+  }
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+    clearTeamsIdentity(storage);
+    return null;
+  }
+
+  identityManager.initialize(saved);
+  const credential = identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`);
+  let valid = false;
+  if (credential?.token && Number.isFinite(credential.expires) && credential.expires > Date.now() + 30000) {
+    try {
+      valid = await verify();
+    } catch (failure) {
+      // Keep the saved state so a temporary network failure does not force a new sign-in.
+      identityManager.destroyCredentials();
+      throw failure;
+    }
+  }
+  if (!valid) {
+    identityManager.destroyCredentials();
+    clearTeamsIdentity(storage);
+    return null;
+  }
+  return credential;
+}
 
 export function createTeamsSessionRecovery({ storage, checkCredential, authenticate }) {
   let pending = false;

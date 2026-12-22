@@ -1,5 +1,5 @@
-import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser } from "./auth.js?v=20261220-1";
-import { authenticateTeamsOAuth, clearTeamsRefreshSession, hasTeamsRefreshSession, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261220-2";
+import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser, checkExistingTeamsCredential } from "./auth.js?v=20261220-1";
+import { authenticateTeamsOAuth, clearTeamsIdentity, clearTeamsRefreshSession, hasTeamsIdentity, hasTeamsRefreshSession, restoreTeamsIdentity, restoreTeamsOAuthSession, revokeTeamsOAuthSession, saveTeamsIdentity, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261222-1";
 import { loadConfig } from "./config.js?v=20261214-4";
 import { createHostedAppUrl, createHostMessageHandler } from "./teams-host-bridge.js?v=20261221-2";
 
@@ -21,9 +21,17 @@ function setRestoring(restoring) {
 }
 
 try {
-  if (hasTeamsRefreshSession(window.sessionStorage)) setRestoring(true);
+  if (hasTeamsIdentity(window.localStorage) || hasTeamsRefreshSession(window.sessionStorage)) setRestoring(true);
 } catch {
   // Storage may be unavailable; fall back to the normal sign-in prompt.
+}
+
+function saveIdentity() {
+  try {
+    saveTeamsIdentity(window.localStorage, identityManager);
+  } catch {
+    error.textContent = "Signed in, but the session could not be saved. Switching Teams tabs may require signing in again.";
+  }
 }
 
 async function signOut(reason) {
@@ -34,6 +42,11 @@ async function signOut(reason) {
   gate.hidden = false;
   button.disabled = reason !== "expired";
   error.textContent = reason === "expired" ? "Your session expired. Select Sign in to continue." : "";
+  try {
+    clearTeamsIdentity(window.localStorage);
+  } catch {
+    error.textContent = "Signed out of this tab, but the saved ArcGIS session could not be cleared from browser storage.";
+  }
   if (reason === "expired" && sessionRecoveryEnabled) {
     button.disabled = false;
     return;
@@ -101,6 +114,7 @@ button.addEventListener("click", async () => {
     if (!credential) throw new Error("ArcGIS credential registration failed.");
     const user = await getAuthenticatedUser();
     if (user?.username) credential.userId = user.username;
+    saveIdentity();
     openApp(credential);
   } catch {
     error.textContent = "Sign-in failed or was cancelled. Please try again.";
@@ -125,7 +139,23 @@ async function initialize() {
     frame, origin: location.origin, allowedPaths: paths,
     getCredential: () => identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`), signOut
   }));
-  if (sessionRecoveryEnabled) {
+  let restored = false;
+  try {
+    const credential = await restoreTeamsIdentity({
+      storage: window.localStorage,
+      identityManager,
+      verify: () => checkExistingTeamsCredential(window.fetch.bind(window))
+    });
+    if (credential) {
+      const user = await getAuthenticatedUser();
+      if (user?.username) credential.userId = user.username;
+      openApp(credential);
+      restored = true;
+    }
+  } catch {
+    error.textContent = "The saved ArcGIS session could not be verified. Select Sign in or reload to retry.";
+  }
+  if (sessionRecoveryEnabled && !restored) {
     try {
       const credential = await restoreTeamsOAuthSession({
         storage: window.sessionStorage,
@@ -136,7 +166,10 @@ async function initialize() {
         const user = await getAuthenticatedUser();
         const registered = identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`);
         if (registered && user?.username) registered.userId = user.username;
-        if (registered) openApp(registered);
+        if (registered) {
+          saveIdentity();
+          openApp(registered);
+        }
       }
     } catch {
       error.textContent = "The saved ArcGIS session could not be restored. Select Sign in to authenticate again.";

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { authenticateTeamsOAuth, clearTeamsRefreshSession, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, hasTeamsRefreshSession, prepareTeamsOAuthPopup, restoreTeamsOAuthSession, revokeTeamsOAuthSession, storeTeamsRefreshSession, teamsOAuth } from "../src/teams-oauth.js";
+import { authenticateTeamsOAuth, clearTeamsIdentity, clearTeamsRefreshSession, consumeTeamsOAuthResult, createTeamsSessionRecovery, getTeamsAuthorizeUrl, hasTeamsIdentity, hasTeamsRefreshSession, prepareTeamsOAuthPopup, restoreTeamsIdentity, restoreTeamsOAuthSession, revokeTeamsOAuthSession, saveTeamsIdentity, storeTeamsRefreshSession, teamsOAuth } from "../src/teams-oauth.js";
 import { checkExistingTeamsCredential, initializeAuth, registerTeamsCredential, setTeamsMode } from "../src/auth.js";
 
 function createStorage() {
@@ -461,4 +461,66 @@ test("IdentityManager registers only the expected portal and client credential",
     globalThis.window = previousWindow;
     globalThis.$arcgis = previousArcgis;
   }
+});
+
+function createIdentityManager(expires) {
+  let credential = null;
+  return {
+    destroyed: 0,
+    toJSON() { return { credentials: credential ? [{ token: credential.token, expires: credential.expires }] : [] }; },
+    initialize(state) {
+      const saved = state.credentials?.[0];
+      credential = saved ? { ...saved } : null;
+    },
+    findCredential(url) { return url === `${teamsOAuth.portalUrl}/sharing` ? credential : null; },
+    destroyCredentials() { this.destroyed += 1; credential = null; },
+    register() { credential = { token: "test-access-token", expires }; }
+  };
+}
+
+test("saved SDK identity restores a verified Teams session and is cleared on sign-out", async () => {
+  const storage = createStorage();
+  const signedIn = createIdentityManager(Date.now() + 3600000);
+  signedIn.register();
+  saveTeamsIdentity(storage, signedIn);
+  assert.equal(hasTeamsIdentity(storage), true);
+
+  const reloaded = createIdentityManager();
+  const credential = await restoreTeamsIdentity({ storage, identityManager: reloaded, verify: async () => true });
+  assert.equal(credential.token, "test-access-token");
+  assert.equal(hasTeamsIdentity(storage), true);
+
+  clearTeamsIdentity(storage);
+  assert.equal(hasTeamsIdentity(storage), false);
+});
+
+test("expired, rejected, or malformed SDK identity is discarded without signing in", async () => {
+  for (const [expires, verify] of [[Date.now() + 10000, async () => true], [Date.now() + 3600000, async () => false]]) {
+    const storage = createStorage();
+    const signedIn = createIdentityManager(expires);
+    signedIn.register();
+    saveTeamsIdentity(storage, signedIn);
+    const reloaded = createIdentityManager();
+    assert.equal(await restoreTeamsIdentity({ storage, identityManager: reloaded, verify }), null);
+    assert.equal(reloaded.destroyed, 1);
+    assert.equal(hasTeamsIdentity(storage), false);
+  }
+
+  const storage = createStorage();
+  storage.setItem("asset-management-test-teams-identity-v1", "not json");
+  assert.equal(await restoreTeamsIdentity({ storage, identityManager: createIdentityManager(), verify: async () => true }), null);
+  assert.equal(hasTeamsIdentity(storage), false);
+});
+
+test("SDK identity is kept for retry when verification cannot reach ArcGIS", async () => {
+  const storage = createStorage();
+  const signedIn = createIdentityManager(Date.now() + 3600000);
+  signedIn.register();
+  saveTeamsIdentity(storage, signedIn);
+  const reloaded = createIdentityManager();
+  await assert.rejects(restoreTeamsIdentity({
+    storage, identityManager: reloaded, verify: async () => { throw new Error("offline"); }
+  }), /offline/);
+  assert.equal(reloaded.destroyed, 1);
+  assert.equal(hasTeamsIdentity(storage), true);
 });
