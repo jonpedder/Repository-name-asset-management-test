@@ -1,7 +1,7 @@
 import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser, checkExistingTeamsCredential } from "./auth.js?v=20261220-1";
 import { authenticateTeamsOAuth, clearTeamsIdentity, clearTeamsRefreshSession, hasTeamsIdentity, hasTeamsRefreshSession, restoreTeamsIdentity, restoreTeamsOAuthSession, revokeTeamsOAuthSession, saveTeamsIdentity, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261223-1";
 import { loadConfig } from "./config.js?v=20261214-4";
-import { createHostedAppUrl, createHostMessageHandler } from "./teams-host-bridge.js?v=20261221-2";
+import { createHostedAppUrl, createHostMessageHandler } from "./teams-host-bridge.js?v=20261223-2";
 
 const gate = document.getElementById("authGate");
 const frame = document.getElementById("appFrame");
@@ -15,6 +15,7 @@ let identityManager;
 let expiryTimer;
 let sessionRecoveryEnabled = false;
 let sessionGeneration = 0;
+let renewal = null;
 const renewalLead = 5 * 60 * 1000;
 const renewalRetryDelay = 60 * 1000;
 
@@ -85,11 +86,53 @@ function canRenew() {
   }
 }
 
+function hasUsableCredential(credential) {
+  return Boolean(credential?.token) && Number.isFinite(credential.expires) && credential.expires > Date.now() + 30000;
+}
+
+// Shares one refresh request between the renewal timer, visibility checks and app credential requests.
+function renewSession() {
+  if (!renewal) {
+    renewal = renewCredential(sessionGeneration).finally(() => { renewal = null; });
+  }
+  return renewal;
+}
+
+// Browsers can delay or freeze timers in background tabs, so an expired token is renewed before signing out.
+async function recoverExpiredSession() {
+  const generation = sessionGeneration;
+  let credential;
+  try {
+    credential = await renewSession();
+  } catch (failure) {
+    // ArcGIS could not be reached; keep the refresh token and try again shortly.
+    if (generation === sessionGeneration) {
+      clearTimeout(expiryTimer);
+      expiryTimer = setTimeout(() => scheduleSession(), renewalRetryDelay);
+    }
+    throw failure;
+  }
+  if (generation !== sessionGeneration) return null;
+  if (credential) return scheduleSession() ? credential : null;
+  signOut("expired");
+  return null;
+}
+
+function getSessionCredential() {
+  const credential = currentCredential();
+  if (hasUsableCredential(credential)) return credential;
+  return canRenew() ? recoverExpiredSession() : null;
+}
+
 function scheduleSession(retryDelay = 0) {
   clearTimeout(expiryTimer);
   const credential = currentCredential();
   const remaining = (credential?.expires ?? 0) - Date.now() - 30000;
   if (!credential || !(remaining > 0)) {
+    if (canRenew()) {
+      recoverExpiredSession().catch(() => {});
+      return true;
+    }
     signOut("expired");
     return false;
   }
@@ -102,7 +145,7 @@ function scheduleSession(retryDelay = 0) {
   expiryTimer = setTimeout(async () => {
     let renewed;
     try {
-      renewed = await renewCredential(generation);
+      renewed = await renewSession();
     } catch {
       if (generation === sessionGeneration) scheduleSession(renewalRetryDelay);
       return;
@@ -110,6 +153,10 @@ function scheduleSession(retryDelay = 0) {
     if (generation === sessionGeneration) scheduleSession(renewed ? 0 : Infinity);
   }, Math.min(renewIn, 2147483647));
   return true;
+}
+
+function checkSessionOnReturn() {
+  if (identityManager && !frame.hidden && frame.getAttribute("src")) scheduleSession();
 }
 
 async function signOut(reason) {
@@ -207,8 +254,11 @@ async function initialize() {
   [identityManager] = await $arcgis.import(["@arcgis/core/identity/IdentityManager.js"]);
   window.addEventListener("message", createHostMessageHandler({
     frame, origin: location.origin, allowedPaths: paths,
-    getCredential: () => identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`), signOut
+    getCredential: getSessionCredential, getSessionId: () => sessionGeneration, signOut
   }));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkSessionOnReturn();
+  });
   let restored = false;
   try {
     const credential = await restoreTeamsIdentity({
