@@ -9,6 +9,8 @@ const attemptLifetime = 5 * 60 * 1000;
 const previousTeamsAuthKey = "asset-management-test-previous-teams-auth-v1";
 const refreshSessionKey = "asset-management-test-arcgis-refresh-v1";
 const identityStorageKey = "asset-management-test-teams-identity-v1";
+// Test-only limit: the refresh token is kept in browser storage, so ask ArcGIS for 12 hours instead of the 2-week default.
+export const refreshLifetimeMinutes = 720;
 
 export function saveTeamsIdentity(storage, identityManager) {
   const serialized = JSON.stringify(identityManager.toJSON());
@@ -131,7 +133,7 @@ export function storeTeamsRefreshSession(storage, credential) {
     portalUrl: teamsOAuth.portalUrl,
     clientId: teamsOAuth.clientId,
     refreshToken: credential.refreshToken,
-    expiresAt: credential.refreshExpiresAt
+    expiresAt: Math.min(credential.refreshExpiresAt, Date.now() + refreshLifetimeMinutes * 60000)
   }));
   return true;
 }
@@ -304,6 +306,7 @@ export function getTeamsAuthorizeUrl(storage, state) {
     redirect_uri: teamsOAuth.redirectUri,
     code_challenge: attempt.challenge,
     code_challenge_method: "S256",
+    expiration: String(refreshLifetimeMinutes),
     state
   };
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);

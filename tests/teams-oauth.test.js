@@ -47,6 +47,7 @@ test("PKCE code handoff keeps the verifier and tokens out of temporary storage a
     challenge = authorize.searchParams.get("code_challenge");
     assert.equal(authorize.searchParams.get("client_id"), teamsOAuth.clientId);
     assert.equal(authorize.searchParams.get("redirect_uri"), teamsOAuth.redirectUri);
+    assert.equal(authorize.searchParams.get("expiration"), "720");
     const [record] = storage.records.values();
     assert.deepEqual(Object.keys(JSON.parse(record)).sort(), ["challenge", "createdAt", "state"]);
     assert.doesNotMatch(record, /test-access-token|test-refresh-token/);
@@ -523,4 +524,18 @@ test("SDK identity is kept for retry when verification cannot reach ArcGIS", asy
   }), /offline/);
   assert.equal(reloaded.destroyed, 1);
   assert.equal(hasTeamsIdentity(storage), true);
+});
+
+test("saved refresh session never outlives the 12-hour test limit", () => {
+  const storage = createStorage();
+  const before = Date.now();
+  assert.equal(storeTeamsRefreshSession(storage, {
+    portalUrl: teamsOAuth.portalUrl,
+    clientId: teamsOAuth.clientId,
+    refreshToken: "test-refresh-token",
+    refreshExpiresAt: before + 14 * 24 * 3600000
+  }), true);
+  const saved = JSON.parse([...storage.records.values()][0]);
+  assert.ok(saved.expiresAt <= Date.now() + 12 * 3600000);
+  assert.ok(saved.expiresAt >= before + 12 * 3600000);
 });

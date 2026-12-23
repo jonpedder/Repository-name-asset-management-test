@@ -1,5 +1,5 @@
 import { initializeAuth, registerTeamsCredential, setTeamsMode, getAuthenticatedUser, checkExistingTeamsCredential } from "./auth.js?v=20261220-1";
-import { authenticateTeamsOAuth, clearTeamsIdentity, clearTeamsRefreshSession, hasTeamsIdentity, hasTeamsRefreshSession, restoreTeamsIdentity, restoreTeamsOAuthSession, revokeTeamsOAuthSession, saveTeamsIdentity, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261222-1";
+import { authenticateTeamsOAuth, clearTeamsIdentity, clearTeamsRefreshSession, hasTeamsIdentity, hasTeamsRefreshSession, restoreTeamsIdentity, restoreTeamsOAuthSession, revokeTeamsOAuthSession, saveTeamsIdentity, storeTeamsRefreshSession, teamsOAuth } from "./teams-oauth.js?v=20261223-1";
 import { loadConfig } from "./config.js?v=20261214-4";
 import { createHostedAppUrl, createHostMessageHandler } from "./teams-host-bridge.js?v=20261221-2";
 
@@ -14,6 +14,9 @@ const paths = ["index.html", "settings.html"].map((name) => new URL(name, base).
 let identityManager;
 let expiryTimer;
 let sessionRecoveryEnabled = false;
+let sessionGeneration = 0;
+const renewalLead = 5 * 60 * 1000;
+const renewalRetryDelay = 60 * 1000;
 
 function setRestoring(restoring) {
   message.textContent = restoring ? "Restoring your ArcGIS session..." : signInMessage;
@@ -21,9 +24,20 @@ function setRestoring(restoring) {
 }
 
 try {
-  if (hasTeamsIdentity(window.localStorage) || hasTeamsRefreshSession(window.sessionStorage)) setRestoring(true);
+  // Earlier versions kept the refresh token in sessionStorage; it now lives in localStorage.
+  clearTeamsRefreshSession(window.sessionStorage);
+} catch {
+  // Storage may be unavailable.
+}
+
+try {
+  if (hasTeamsIdentity(window.localStorage) || hasTeamsRefreshSession(window.localStorage)) setRestoring(true);
 } catch {
   // Storage may be unavailable; fall back to the normal sign-in prompt.
+}
+
+function currentCredential() {
+  return identityManager.findCredential(`${teamsOAuth.portalUrl}/sharing`);
 }
 
 function saveIdentity() {
@@ -34,7 +48,72 @@ function saveIdentity() {
   }
 }
 
+async function renewCredential(generation) {
+  const userId = currentCredential()?.userId;
+  const renewed = await restoreTeamsOAuthSession({
+    storage: window.localStorage,
+    fetcher: window.fetch.bind(window)
+  });
+  if (!renewed || generation !== sessionGeneration) return null;
+  if (userId) {
+    // Swap the token in place; a failed profile check must not destroy the working session.
+    identityManager.registerToken({
+      server: `${teamsOAuth.portalUrl}/sharing/rest`,
+      token: renewed.accessToken,
+      expires: renewed.expiresAt,
+      ssl: true
+    });
+  } else {
+    await registerTeamsCredential(renewed);
+  }
+  const credential = currentCredential();
+  if (!credential || credential.token !== renewed.accessToken) throw new Error("ArcGIS credential renewal failed.");
+  if (!credential.userId) {
+    const user = userId ? { username: userId } : await getAuthenticatedUser();
+    if (generation !== sessionGeneration) return null;
+    if (user?.username) credential.userId = user.username;
+  }
+  saveIdentity();
+  return credential;
+}
+
+function canRenew() {
+  try {
+    return sessionRecoveryEnabled && hasTeamsRefreshSession(window.localStorage);
+  } catch {
+    return false;
+  }
+}
+
+function scheduleSession(retryDelay = 0) {
+  clearTimeout(expiryTimer);
+  const credential = currentCredential();
+  const remaining = (credential?.expires ?? 0) - Date.now() - 30000;
+  if (!credential || !(remaining > 0)) {
+    signOut("expired");
+    return false;
+  }
+  const renewIn = canRenew() ? Math.max(retryDelay, remaining + 30000 - renewalLead) : Infinity;
+  if (renewIn >= remaining) {
+    expiryTimer = setTimeout(() => scheduleSession(), Math.min(remaining, 2147483647));
+    return true;
+  }
+  const generation = sessionGeneration;
+  expiryTimer = setTimeout(async () => {
+    let renewed;
+    try {
+      renewed = await renewCredential(generation);
+    } catch {
+      if (generation === sessionGeneration) scheduleSession(renewalRetryDelay);
+      return;
+    }
+    if (generation === sessionGeneration) scheduleSession(renewed ? 0 : Infinity);
+  }, Math.min(renewIn, 2147483647));
+  return true;
+}
+
 async function signOut(reason) {
+  sessionGeneration += 1;
   clearTimeout(expiryTimer);
   frame.hidden = true;
   frame.removeAttribute("src");
@@ -53,7 +132,7 @@ async function signOut(reason) {
   }
   if (!sessionRecoveryEnabled) {
     try {
-      clearTeamsRefreshSession(window.sessionStorage);
+      clearTeamsRefreshSession(window.localStorage);
     } catch {
       error.textContent = "Signed out of this tab, but saved session data could not be cleared.";
     }
@@ -61,7 +140,7 @@ async function signOut(reason) {
     return;
   }
   try {
-    await revokeTeamsOAuthSession({ storage: window.sessionStorage, fetcher: window.fetch.bind(window) });
+    await revokeTeamsOAuthSession({ storage: window.localStorage, fetcher: window.fetch.bind(window) });
   } catch {
     error.textContent = "You are signed out of this tab, but ArcGIS token revocation could not be confirmed.";
   } finally {
@@ -69,17 +148,8 @@ async function signOut(reason) {
   }
 }
 
-function openApp(credential) {
-  const checkExpiry = () => {
-    const remaining = credential.expires - Date.now() - 30000;
-    if (remaining <= 0) {
-      signOut("expired");
-      return false;
-    }
-    expiryTimer = setTimeout(checkExpiry, Math.min(remaining, 2147483647));
-    return true;
-  };
-  if (!checkExpiry()) return;
+function openApp() {
+  if (!scheduleSession()) return;
   const url = createHostedAppUrl({
     base,
     origin: location.origin,
@@ -102,7 +172,7 @@ button.addEventListener("click", async () => {
     await registerTeamsCredential(result);
     if (sessionRecoveryEnabled) {
       try {
-        if (!storeTeamsRefreshSession(window.sessionStorage, result)) {
+        if (!storeTeamsRefreshSession(window.localStorage, result)) {
           throw new Error("ArcGIS did not provide a usable refresh credential for this test.");
         }
       } catch (failure) {
@@ -158,7 +228,7 @@ async function initialize() {
   if (sessionRecoveryEnabled && !restored) {
     try {
       const credential = await restoreTeamsOAuthSession({
-        storage: window.sessionStorage,
+        storage: window.localStorage,
         fetcher: window.fetch.bind(window)
       });
       if (credential) {
