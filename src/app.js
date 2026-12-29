@@ -64,7 +64,11 @@ let teamsConnected = false;
 let teamsAuthInProgress = false;
 
 function setHostedAuthDiagnostic(stage) {
-  if (hasHostedLoadId) byId("gateError").textContent = `Teams test startup: ${stage}`;
+  if (hasHostedLoadId) console.info(`[Asset Management startup] ${stage}`);
+}
+
+function showGateSignedOut() {
+  byId("authGate").dataset.state = "signed-out";
 }
 
 function cacheElements() {
@@ -100,6 +104,7 @@ function presentSession(user = state.user) {
 
 function toast(message, tone = "info") {
   if (!byId("authGate").hidden) {
+    if (tone === "error") showGateSignedOut();
     byId("gateError").textContent = message;
     return;
   }
@@ -1180,9 +1185,11 @@ async function main() {
     elements.mapMessage.hidden = false;
     elements.mapMessage.innerHTML = `<strong>Application could not initialize</strong><span>${escapeHtml(error.message)}</span>`;
     const detail = isHostedPage() ? ` ${error.message || "Unknown error."}` : "";
+    showGateSignedOut();
     byId("gateError").textContent = `Unable to initialize the application.${detail} Reload and try again.`;
     console.error("Application initialization failed", error);
   }
+  if (!byId("authGate").hidden) showGateSignedOut();
 }
 
 main();
