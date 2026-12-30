@@ -80,7 +80,43 @@ Use the platform-supported authorization-code flow with PKCE for a public client
 - **Guard against concurrent and stale renewals.** Share one in-flight renewal between the timer, resume checks, and credential requests. Track a session generation that every sign-out increments. Ignore renewal results from an earlier generation so they cannot re-save credentials after sign-out or sign out a newer session. When responding to a child request, recheck the generation and frame after awaiting, and do not sign out again if renewal already did.
 - **Handle renewal failures by type.** On a network failure or timeout, keep the session and refresh token, retry after a short delay (for example a minute), and send the child page a transient credential-unavailable error. If ArcGIS rejects the refresh token (for example `invalid_grant`), delete it and sign out exactly once. Preserve the verified username across renewals in the same session; verify identity again on any restore without one.
 - **On startup:** restore a verified saved credential; otherwise try the refresh token; otherwise show the sign-in gate. Show a brief "restoring session" state instead of the sign-in gate during restore.
+- **Make the gate screens look deliberate.** Give the gate a `data-state` attribute with three states: `restoring` in the host ("Restoring your ArcGIS session…" with a spinner), `checking` in child pages ("Checking your ArcGIS session…"), and `signed-out` (app name, one-line explanation, **Sign in with ArcGIS** button). Show only the block for the current state with CSS. Start the host in `restoring` only when a saved credential or refresh session exists; otherwise start in `signed-out`. Never show a disabled or flashing sign-in button while a restore is in progress. Every failure path, including an SDK import failure, must switch the gate to `signed-out` with a visible message. Otherwise the page stays on the spinner.
 - **Test the open-tab case, not just reloads.** A reload that restores from the refresh token is a different path from an open tab renewing after its timer stalled. Cover both in automated tests with controlled clocks and timers, including network failure, refusal, sign-out during renewal, and frame replacement.
+
+### Proven reference layout
+
+This layout has worked in Teams desktop and Teams on the web for a suite of ArcGIS apps that share one hosting origin. Adapt it to the target app; don't copy another app's values.
+
+| File | Role |
+| --- | --- |
+| `teams-host.html` | The page Teams loads (`contentUrl`). It loads the same ArcGIS SDK version as the app, shows the gate, and holds the child iframe. |
+| `src/teams-host.js` | Startup restore, sign-in click, session scheduling, opening and closing the child frame, sign-out. |
+| `src/teams-oauth.js` | PKCE, the authorize URL (with `expiration` for the refresh-token lifetime), code exchange, refresh, revocation. |
+| `src/teams-auth.js` | Verifies a credential (for example with `community/self`), registers it with IdentityManager, saves and restores the session. |
+| `src/teams-host-bridge.js` | Answers credential requests and sign-out messages from approved child pages. |
+| `src/teams-gate.js` (or the app's equivalent) | The child page's own `checking` and `signed-out` gate. It asks the host for a credential and requests sign-out. |
+| `teams-oauth-start.html`, `teams-oauth-callback.html` | Run inside the Teams authentication popup: redirect to ArcGIS, then return the code and state with `authentication.notifySuccess`. |
+| `teams-config.html` | Channel-tab configuration page. It calls `pages.config.setConfig` with `contentUrl` set to `teams-host.html`. |
+| `teams-privacy.html`, `teams-terms.html` | Pages linked from the manifest. |
+| `teams-app/manifest.json`, `color.png` (192×192), `outline.png` (32×32) | The Teams package source. |
+| `TEAMS_DEPLOYMENT.md` | The app's own decisions, URLs, test results and rollback steps. |
+
+### Pitfalls that caused sign-in loops
+
+- **`$arcgis.import` returns different shapes.** With the ArcGIS 5.x CDN loader (`<script type="module" src="https://js.arcgis.com/5.x/">`), `$arcgis.import('…/IdentityManager.js')` with a single string resolves to the module itself, and with an array it resolves to an array of modules. Destructuring `{ default: identityManager }` from the single-string form gives `undefined`. The symptom: ArcGIS sign-in succeeds, the popup closes, and the tab returns to the sign-in screen with a blank error. Use `const [identityManager] = await $arcgis.import(['@arcgis/core/identity/IdentityManager.js']);`, or AMD `require` for 4.x. After any loader change, add a unit or smoke test that fails if IdentityManager is undefined.
+- **A loader change can break only some apps.** When one app works and a near-identical one doesn't, diff their host pages and SDK imports before suspecting OAuth registration or Teams.
+- **Rule out the cheap causes first.** Probe each app's authorize URL to confirm the redirect URI is registered: an invalid redirect gives a 400 or redirect error instead of the sign-in page. Probe the token endpoint with a dummy code to confirm the client exists. Then test the app side of the bridge in a simulated host before asking the user to sign in again.
+- **Stale cached host pages look like broken fixes.** If the HTML's default gate state is `restoring` but a cached older script never changes it, the page stays on the spinner. Version every script URL and wait out the cache before testing (see **Shipping updates past browser caches**).
+- **Non-ASCII app names.** Write HTML and attributes as UTF-8 (for example "El Niño"). A tool or shell that writes a different encoding can turn characters into `?`. Check the gate and title text after generating files.
+- **Each app needs its own storage names.** Apps on a shared origin overwrite each other's sessions unless every storage key, OAuth attempt prefix and `postMessage` type includes the app and environment. Changing these names signs existing users out once.
+
+### Rolling out to a suite: test copy first, then production
+
+1. Build and prove the model in a separate test copy of each app, with a test OAuth client and a separately named Teams app. Test every app in Teams desktop and on the web, including tab switching and reloads, before touching production.
+2. Port to each production repository from a written brief that lists the files above and the substitutions. Use the production portal and client ID and the production callback URL for each repository; confirm every production redirect URI is registered before deploying. Rename test slugs, storage keys, titles and app names. Never copy test-only banners, read-only guards or lifecycle diagnostics. Keep production branding, data, layers, write access and existing standalone sign-in.
+3. Run each repository's tests and syntax checks, then search the production repository for leftover test client IDs, test repository paths, `-test` storage keys and test banners. Review each change before pushing.
+4. After deploying, confirm the deployment succeeded and fetch the live `teams-host.html` to check it contains the new gate.
+5. Build the production Teams packages, install them, and run the full persistence test below.
 
 ## Teams package and deployment
 
@@ -89,6 +125,8 @@ Use the platform-supported authorization-code flow with PKCE for a public client
 - Configure necessary `validDomains` and other required settings using the actual deployment and current Microsoft guidance. Check HTTPS, app identifiers, callbacks, and all test-versus-production URLs. Never put tokens or client secrets in the manifest or package.
 - Create the Teams ZIP with the manifest and required icons at the correct archive paths. Validate the manifest and package using available Microsoft tooling or documented checks. If required information, assets, permissions, or tooling are missing, report what remains instead of claiming the ZIP is ready.
 - Provide separate test installation, administrator approval, production release, upgrade, and rollback steps. Do not upload, publish, or change existing installations without the user's explicit approval.
+- **Updating an existing Teams app:** upload a package with the same manifest `id` and a higher `version`, and Teams updates the existing app instead of adding a second one. To keep an app's existing identity, read the `id` from its previously deployed package. Use a new GUID only for a genuinely new app, and never reuse a test app's `id` for production. Keep production icons unless the owner asks to change them.
+- **Channel tabs:** when adding the tab, clear **Post to the channel about this tab** unless the owner wants an announcement. A tab added to a standard channel appears in Teams desktop and on the web because it belongs to the channel, but each client still needs its own first sign-in.
 
 ### Shipping updates past browser caches
 
@@ -116,7 +154,7 @@ Guide one action at a time; button labels can vary by Teams version and tenant. 
 7. Test personal and channel scopes separately in both desktop and browser. For each, check sign-in, expected data, navigation, sign-out and refresh; record explicit reauthorization. Avoid writes, notifications, and credit-consuming tools unless specifically approved and safe for the account and environment.
 8. For configuration changes, follow the organization's update/reinstallation process; a hosted code change and a Teams package change are different. Record the package version and rollback path. Do not remove or replace an existing installation without approval.
 
-Production promotion must preserve intended editing and notification behavior unless the owner explicitly approves changing it. Test-only client-side write guards are not authorization boundaries; use appropriate service-side permissions. Review public repository contents, inherited history, screenshots, automated workflows, commit metadata, and the fact that pushing a Pages source branch can automatically deploy before approving a push.
+Production promotion must preserve intended editing and notification behavior unless the owner explicitly approves changing it. Test-only client-side write guards are not authorization boundaries; use appropriate service-side permissions. Review public repository contents, inherited history, screenshots, automated workflows, commit metadata, and the fact that pushing a Pages source branch can automatically deploy before approving a push. For the step-by-step suite rollout, see **Rolling out to a suite: test copy first, then production**.
 
 ## Validation checklist
 
@@ -129,6 +167,12 @@ For **Teams desktop**, **Teams browser**, and **standalone browser**, record pas
 - Sign out, sign in again, reload, and exercise the available recovery path. Separately test a full Teams restart and expired credentials when practical. Record whether a prompt was required.
 - If the app keeps users signed in beyond the access-token lifetime, run a long-idle test in each client. After the new version is confirmed loaded, sign in freshly, note the time, leave the tab in the background for longer than the access-token lifetime plus a margin (for example 35 minutes or more for 30-minute tokens), then switch back without reloading. Record the times and whether each app reopened, restored after a reload, or asked for sign-in; a reload that restores from a refresh token does not prove that an open tab renews. Test refresh-token expiry (for example the next day) separately.
 - Check cancellation, denied consent, timeout, malformed or mismatched state, stale attempts, repeated clicks, network failure, and cleanup.
+- **Persistence test (the test that proved the standard model):**
+  1. Remove or install fresh tabs, confirm the new version is live, and sign in once per app in Teams desktop.
+  2. Switch away and back across every tab. Teams can recreate each tab. Each app should show the restoring screen, then open with no prompt.
+  3. Sign in once per app in Teams on the web, fully reload the Teams page, and reopen every tab. Again, no prompt.
+  4. Open the standalone URL. It keeps its own separate sign-in, which is expected and not a failure.
+  5. Record each app and client as pass or fail.
 - Verify standalone behavior has not regressed and test configuration does not redirect to production unintentionally.
 - Inspect the custom handoff, storage, URLs, and logs for accidental exposure using sanitized observations. Recognize that browser, SDK, server, proxy, and hosting logs are separate surfaces; do not claim uninspected surfaces are safe.
 - Check the Teams package, permitted domains, icon display, tab scope, accessibility, and any target-specific application features.
