@@ -110,6 +110,30 @@ This layout has worked in Teams desktop and Teams on the web for a suite of ArcG
 - **Non-ASCII app names.** Write HTML and attributes as UTF-8 (for example "El Niño"). A tool or shell that writes a different encoding can turn characters into `?`. Check the gate and title text after generating files.
 - **Each app needs its own storage names.** Apps on a shared origin overwrite each other's sessions unless every storage key, OAuth attempt prefix and `postMessage` type includes the app and environment. Changing these names signs existing users out once.
 
+### Required regression tests
+
+Every app using this model must ship these automated tests, for example `node --test tests/*.test.js` with no network and fake timers or clocks. Each test guards a failure seen in practice. Add the missing ones before changing any auth code, and run the full suite plus `node --check` on every changed script before each push. A failing or deleted test here blocks release.
+
+| Test file (suggested) | The test must prove | Guards against |
+| --- | --- | --- |
+| `teams-oauth.test.js` | PKCE start and callback complete with separate parent and popup storage, and persist no secrets. Mismatched, replayed or stale state is rejected and its attempt cleaned up. | Code injection, replayed callbacks, leftover attempts. |
+| `teams-host.test.js` | The authorize URL asks for the approved refresh lifetime (for example `expiration=720`) and never saves a longer one. A saved credential is restored and the child frame is closed when it expires. | Over-long sessions, sessions that never end. |
+| `teams-host.test.js` (gate states) | First start with nothing saved shows `signed-out`. Start with a saved credential or refresh session shows `restoring`. Expiry, refusal and any startup error, including an IdentityManager import failure, end in `signed-out` with a message. A disabled sign-in button never appears. | Flashing or disabled sign-in buttons, pages stuck on the spinner. |
+| `teams-host-bridge.test.js` | The bridge shares the credential only with the current child window, the expected origin and an allowlisted page path. Sign-out is accepted only from that child. | Credential leaks to other frames or pages. |
+| `teams-host-bridge.test.js` (renewal) | An expired-credential request gets a renewed credential, not a sign-out. Only one renewal runs at a time. A late renewal result after a session change is ignored. A refused renewal signs out exactly once. A network failure keeps the session. | Sign-in loops, double sign-out, sessions lost on flaky networks. |
+| `teams-child.test.js` | Internal navigation keeps the host auth parameters and hash. Sign-out notifies the host. Conflicting hosted settings are rejected. | Repeated sign-in when moving between pages. |
+| `auth-gate.test.js` | App content stays inert until sign-in and the gate returns on sign-out. A failed sign-in shows an error and allows retry. | Data shown before auth, dead-end errors. |
+| `teams-identity-import.test.js` | Parse `teams-host.html` (and any module that loads IdentityManager). With a 5.x `$arcgis` loader, the import must use the array form and destructure the first element. A stubbed `$arcgis.import` that returns arrays for array input must produce a defined IdentityManager with `registerToken`. | The sign-in loop where sign-in succeeds, then the tab returns to the sign-in screen. |
+| `teams-package.test.js` | The manifest `contentUrl` and the config page's `setConfig` both point to `teams-host.html`. Icons have the right sizes. `validDomains` covers the hosting and portal origins. The manifest `id` equals the recorded production `id`. Every app page starts with its gate visible and content inert. | Tabs that bypass the host, duplicate Teams apps after an update. |
+| `teams-storage-names.test.js` | Every storage key, attempt prefix and `postMessage` type contains this app's slug and environment and none from another app. In production, none contains `-test`. | Apps on one origin overwriting each other's sessions; test values leaking into production. |
+| `cache-versions.test.js` | Every script and module the host and app pages load has a `?v=` version, and imports of the same module use the same version. | Teams running a mix of old and new code after deployment. |
+| `encoding.test.js` | Read the HTML as UTF-8 and check the app name and gate text exactly (for example "El Niño"). Fail if the text contains `?` replacement characters or `\uFFFD`. | Garbled names after generated files were saved in the wrong encoding. |
+| `production-clean.test.js` (production repos only) | No test client ID, test repository path, test banner, read-only test guard or lifecycle diagnostic remains. | A test build promoted to production by mistake. |
+
+Keep the protocol and gate tests behavioural: drive the real modules with fake `microsoftTeams`, `fetch`, storage and timers, rather than asserting on source text. Use source checks only where behaviour cannot be exercised without the network or CDN: the import shape, versions, encoding and leftover strings. When a new failure is found in Teams, add a test that reproduces it before fixing it, and add a row to this table.
+
+Automated tests do not replace the manual Teams persistence test in the **Validation checklist**. Run both before declaring a release ready.
+
 ### Rolling out to a suite: test copy first, then production
 
 1. Build and prove the model in a separate test copy of each app, with a test OAuth client and a separately named Teams app. Test every app in Teams desktop and on the web, including tab switching and reloads, before touching production.
@@ -158,7 +182,7 @@ Production promotion must preserve intended editing and notification behavior un
 
 ## Validation checklist
 
-Run the existing relevant automated tests and build safely, then add focused coverage for changed behavior. Inspect build scripts before running them if they overwrite output. Record actual commands and results; distinguish automated checks from tests that require the user.
+Run the existing relevant automated tests and build safely, then add focused coverage for changed behavior. The **Required regression tests** must all be present and passing. Inspect build scripts before running them if they overwrite output. Record actual commands and results; distinguish automated checks from tests that require the user.
 
 For **Teams desktop**, **Teams browser**, and **standalone browser**, record pass, fail, or not tested separately:
 
