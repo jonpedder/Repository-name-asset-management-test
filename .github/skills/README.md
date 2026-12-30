@@ -19,3 +19,14 @@ Copy-Item .github\skills\* "$env:USERPROFILE\.copilot\skills\" -Recurse -Force -
 ```
 
 Skills in this folder also load automatically when working in this repository. Keep this copy and the personal copy in sync after editing either one.
+
+## Companion skills from other authors (not stored here)
+
+These skills are also installed locally (in `~/.claude/skills`), but they are owned by other GitHub users and have no licence, so they are not copied into this public repository. Install them from their source instead:
+
+| Skills | Source |
+| --- | --- |
+| `arcade`, `arcgis-custom-data-feeds`, `arcgis-docs-lookup`, `arcgis-html-css`, `exb-widget`, `js-sdk`, `python-notebook` | [valdesrosier/skills](https://github.com/valdesrosier/skills) (public) |
+| `arcgis-dashboards-deploy`, `arcgis-experience-builder`, `arcgis-lrs-onboarding`, `arcgis-rest-toolkit`, `arcgis-velocity-deploy`, `arcgis-workflow-manager-deploy` | A colleague's private repository; ask the owner for access. |
+
+`build-new-app` uses `js-sdk` as a companion skill when it is available.
